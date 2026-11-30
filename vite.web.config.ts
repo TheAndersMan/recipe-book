@@ -61,9 +61,14 @@ function serviceWorker(): Plugin {
 const CACHE = 'recipe-book-${version}'
 const FILES = ${JSON.stringify(files, null, 2)}
 
+// cache: 'reload' skips the browser's HTTP cache, so a new version can never
+// store last version's index.html, which points at files that no longer exist.
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE)
+      .then((cache) => cache.addAll(FILES.map((file) => new Request(file, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   )
 })
 
