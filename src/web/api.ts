@@ -1,10 +1,18 @@
 import type { RecipeBookApi } from '../preload'
-import { FirestoreRecipes, refreshSession, signIn, SignedOutError, type Session } from '../shared/firebase'
+import {
+  FirestoreImports,
+  FirestoreRecipes,
+  refreshSession,
+  signIn,
+  SignedOutError,
+  type Session
+} from '../shared/firebase'
 import { isSyncConfigured } from '../shared/firebase-config'
 import { markdownCodec, parseMarkdown, toMarkdown } from '../shared/markdown'
 import {
   hashContent,
   NeedsConfirmationError,
+  newSyncId,
   runSync,
   type LocalEntry,
   type LocalSide,
@@ -13,6 +21,8 @@ import {
 import {
   DEFAULT_APPEARANCE,
   type Appearance,
+  type ImportSummary,
+  type QueuedImport,
   type Recipe,
   type RecipeSummary,
   type Settings,
@@ -56,6 +66,59 @@ interface SyncState {
 }
 
 const UNAVAILABLE = 'That’s only available in the Mac app.'
+
+/**
+ * The import queue as this phone keeps it. `dismissed` marks one removed
+ * here whose Firebase copy still needs deleting at the next sync.
+ */
+type LocalImport = QueuedImport & { dismissed?: boolean }
+
+async function loadQueue(): Promise<LocalImport[]> {
+  return (await readMeta<LocalImport[]>('imports')) ?? []
+}
+
+function saveQueue(queue: LocalImport[]): Promise<void> {
+  return writeMeta('imports', queue)
+}
+
+/** Only the parts a person sees; dismissed ones are gone as far as they know. */
+function visible(queue: LocalImport[]): QueuedImport[] {
+  return queue.filter((item) => !item.dismissed).map(({ dismissed: _, ...item }) => item)
+}
+
+async function addToQueue(entry: {
+  url?: string
+  text?: string
+  sourceUrl?: string
+}): Promise<QueuedImport> {
+  const url = entry.url?.trim()
+  const text = entry.text?.trim()
+  if (!url && !text) throw new Error('Paste a link or some recipe text first.')
+  if (url && !/^https?:\/\/\S+$/i.test(/^https?:/i.test(url) ? url : `https://${url}`)) {
+    throw new Error('That doesn’t look like a link.')
+  }
+  const item: QueuedImport = {
+    id: newSyncId(),
+    ...(url ? { url: /^https?:/i.test(url) ? url : `https://${url}` } : {}),
+    ...(text ? { text } : {}),
+    ...(entry.sourceUrl?.trim() ? { sourceUrl: entry.sourceUrl.trim() } : {}),
+    addedAt: new Date().toISOString(),
+    state: 'queued'
+  }
+  await saveQueue([item, ...(await loadQueue())])
+  return item
+}
+
+/** Removing one that never left the phone just drops it. */
+async function removeFromQueue(id: string): Promise<void> {
+  const queue = await loadQueue()
+  await saveQueue(
+    queue.flatMap((item) => {
+      if (item.id !== id) return [item]
+      return item.state === 'queued' ? [] : [{ ...item, dismissed: true }]
+    })
+  )
+}
 
 async function loadSettings(): Promise<StoredSettings> {
   const saved = await readMeta<Partial<StoredSettings>>('settings')
@@ -148,7 +211,7 @@ class Sync {
   }
 
   private async pending(base: SyncBase): Promise<number> {
-    let count = 0
+    let count = (await loadQueue()).filter((item) => item.state === 'queued' || item.dismissed).length
     const here = await allRecipes()
     for (const { syncId, raw } of here) {
       if (base[syncId] !== (await hashContent(raw))) count++
@@ -192,6 +255,55 @@ class Sync {
     return this.session.idToken
   }
 
+  /**
+   * Sends queued links up, deletes dismissed ones, then reads the queue back
+   * to learn what happened: one that's gone was imported by the Mac, and one
+   * with an error couldn't be. The queue is saved after every step, so a sync
+   * that fails partway never sends the same link twice.
+   */
+  private async exchangeImports(uid: string): Promise<ImportSummary> {
+    const remote = new FirestoreImports(uid, () => this.token(), DEVICE)
+    let queue = await loadQueue()
+    let sent = 0
+
+    for (const item of queue) {
+      if (item.dismissed) {
+        await remote.remove(item.id)
+        queue = queue.filter((other) => other.id !== item.id)
+      } else if (item.state === 'queued') {
+        await remote.add(item)
+        queue = queue.map((other) => (other.id === item.id ? { ...other, state: 'sent' } : other))
+        sent++
+      } else continue
+      await saveQueue(queue)
+    }
+
+    const there = new Map((await remote.list()).map((item) => [item.id, item]))
+    const next: LocalImport[] = []
+    for (const item of queue) {
+      const match = there.get(item.id)
+      if (!match) continue
+      there.delete(item.id)
+      next.push(
+        match.error ? { ...item, state: 'failed', error: match.error } : { ...item, state: 'sent' }
+      )
+    }
+    // Queued from somewhere else, such as another phone.
+    for (const item of there.values()) {
+      next.push({
+        id: item.id,
+        url: item.url,
+        text: item.text,
+        sourceUrl: item.sourceUrl,
+        addedAt: item.addedAt,
+        state: item.error ? 'failed' : 'sent',
+        error: item.error
+      })
+    }
+    await saveQueue(next.sort((a, b) => b.addedAt.localeCompare(a.addedAt)))
+    return { sent, imported: [], failed: 0 }
+  }
+
   run(allowDeletions: boolean): Promise<SyncOutcome> {
     this.running ??= this.runOnce(allowDeletions).finally(() => {
       this.running = null
@@ -202,6 +314,8 @@ class Sync {
   private async runOnce(allowDeletions: boolean): Promise<SyncOutcome> {
     const account = await readMeta<Account>('account')
     if (!isSyncConfigured() || !account) throw new Error('Sign in to sync in Settings.')
+
+    const imports = await this.exchangeImports(account.uid)
 
     const saved = await this.state(account.uid)
     try {
@@ -216,7 +330,7 @@ class Sync {
         },
         allowDeletions
       })
-      return { kind: 'done', status: await this.status(), ...summary }
+      return { kind: 'done', status: await this.status(), ...summary, imports }
     } catch (error) {
       if (error instanceof NeedsConfirmationError) {
         return { kind: 'confirm', status: await this.status(), ...error.deletions }
@@ -277,6 +391,11 @@ export function createWebApi(): RecipeBookApi {
       signIn: (email, password) => sync.signIn(email, password),
       signOut: () => sync.signOut(),
       run: (allowDeletions = false) => sync.run(allowDeletions)
+    },
+    imports: {
+      list: async () => visible(await loadQueue()),
+      add: addToQueue,
+      remove: removeFromQueue
     },
     importUrl: async () => {
       throw new Error(UNAVAILABLE)

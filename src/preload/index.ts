@@ -4,6 +4,7 @@ import type {
   ExportResult,
   ImportResult,
   Platform,
+  QueuedImport,
   Recipe,
   RecipeSummary,
   Settings,
@@ -60,6 +61,18 @@ const api = {
       invoke('sync:signIn', { email, password }),
     signOut: (): Promise<SyncStatus> => invoke('sync:signOut'),
     run: (allowDeletions = false): Promise<SyncOutcome> => invoke('sync:run', { allowDeletions })
+  },
+  /**
+   * The phone's queue of recipes for the Mac to import. The Mac imports
+   * directly, so it has no queue of its own; it works through the phone's
+   * when it syncs.
+   */
+  imports: {
+    list: async (): Promise<QueuedImport[]> => [],
+    add: async (_entry: { url?: string; text?: string; sourceUrl?: string }): Promise<QueuedImport> => {
+      throw new Error('The Mac imports directly — use the box at the top.')
+    },
+    remove: async (_id: string): Promise<void> => undefined
   },
   importUrl: (url: string): Promise<ImportResult> => invoke('import:url', url),
   importText: (text: string, sourceUrl?: string): Promise<ImportResult> =>

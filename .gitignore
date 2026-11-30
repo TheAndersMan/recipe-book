@@ -6,3 +6,4 @@ recipes/
 build/icon.iconset/
 backups/
 dist-web/
+.firebase/

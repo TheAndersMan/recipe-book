@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import type {
   ImportResult,
+  QueuedImport,
   Recipe,
   RecipeSummary,
   Settings,
@@ -31,20 +32,24 @@ export default function App(): JSX.Element {
   const [showSettings, setShowSettings] = useState(false)
   const [banner, setBanner] = useState<Notice | null>(null)
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
+  /** The phone's recipes waiting for the Mac to import them. Always empty on the Mac. */
+  const [queued, setQueued] = useState<QueuedImport[]>([])
   const [syncing, setSyncing] = useState(false)
   /** True while an inline editor is open — sync waits, so it can't overwrite a draft. */
   const [editing, setEditing] = useState(false)
 
   // Also re-reads the sync status, so the unsynced count follows every save.
   const refresh = useCallback(async () => {
-    const [list, names, status] = await Promise.all([
+    const [list, names, status, waiting] = await Promise.all([
       window.api.recipes.list(),
       window.api.recipes.folders(),
-      window.api.sync.status()
+      window.api.sync.status(),
+      window.api.imports.list()
     ])
     setSummaries(list)
     setFolders(names)
     setSyncStatus(status)
+    setQueued(waiting)
     return list
   }, [])
 
@@ -179,7 +184,28 @@ export default function App(): JSX.Element {
           if (syncStatus?.email) void sync()
           else setShowSettings(true)
         }}
-      />
+        queued={queued}
+        onRemoveQueued={async (id) => {
+          await window.api.imports.remove(id)
+          await refresh()
+        }}
+      >
+        {/* The phone queues imports for the Mac, from the top of the list. */}
+        {WEB && (
+          <ImportBar
+            hasApiKey
+            onImported={onImported}
+            onError={(text) => setBanner({ tone: 'error', text })}
+            onQueued={() => {
+              setBanner({
+                tone: 'note',
+                text: 'Saved for your Mac. It becomes a recipe once you’ve synced here, then on the Mac, then here again.'
+              })
+              void refresh()
+            }}
+          />
+        )}
+      </Sidebar>
 
       <main className="main">
         <div className="no-print">
@@ -274,7 +300,12 @@ function deletionWarning(here: number, there: number, web: boolean): string {
 
 function describeSync(outcome: Extract<SyncOutcome, { kind: 'done' }>, web: boolean): string {
   const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+  const { imports } = outcome
   const parts = [
+    imports.imported.length
+      ? `imported ${plural(imports.imported.length, 'recipe')} from your phone`
+      : '',
+    imports.sent ? `sent ${plural(imports.sent, 'link')} for your Mac to import` : '',
     outcome.sent ? `sent ${plural(outcome.sent, 'change')}` : '',
     outcome.received ? `received ${plural(outcome.received, 'change')}` : '',
     outcome.deletedHere
@@ -288,6 +319,9 @@ function describeSync(outcome: Extract<SyncOutcome, { kind: 'done' }>, web: bool
   let text = parts.length
     ? `Synced: ${parts.join(', ')}.`
     : 'Already in sync — nothing changed on either side.'
+  if (imports.failed) {
+    text += ` ${plural(imports.failed, 'link')} from your phone couldn’t be imported; the phone shows why after its next sync.`
+  }
   for (const copy of outcome.copies) {
     text += ` A recipe was edited on both devices, so the other version was kept as “${copy}”.`
   }

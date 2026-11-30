@@ -1,14 +1,16 @@
 rules_version = '2';
 
-// Recipes live at users/{uid}/recipes/{syncId}. Only one account may read or
+// Recipes live at users/{uid}/recipes/{syncId}, and recipes waiting for the
+// Mac to import them at users/{uid}/imports/{id}. Only one account may read or
 // write them: signing in is necessary but not enough, so a stranger who
 // creates an account in this project still sees nothing.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{uid}/recipes/{recipe} {
+    match /users/{uid}/{collection}/{doc} {
       allow read, write: if request.auth != null
         && request.auth.uid == uid
-        && uid == 'I82at2iinQc9Mw7ddTS9PUabdqz1';
+        && uid == 'I82at2iinQc9Mw7ddTS9PUabdqz1'
+        && collection in ['recipes', 'imports'];
     }
   }
 }

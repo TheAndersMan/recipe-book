@@ -17,6 +17,71 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* ---- the import box, at the top of the list, and its queue ---- */
+
+/* Stacked, since the list column is narrow: field above, buttons below. */
+.sidebar .import {
+  margin: 0;
+}
+
+.sidebar .import__row {
+  flex-wrap: wrap;
+}
+
+.sidebar .import__url {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.sidebar .import__row .button {
+  flex: 1;
+}
+
+.group__head--static {
+  cursor: default;
+}
+
+.queued {
+  display: flex;
+  align-items: stretch;
+  border-radius: 8px;
+}
+
+.queued__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 4px 8px 10px;
+}
+
+.queued__title {
+  font-size: 14px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queued__meta {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.queued--failed .queued__meta {
+  color: var(--danger);
+}
+
+.queued__remove {
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 20px;
+  cursor: pointer;
+}
+
 @media (hover: none) {
   .title__edit,
   .source__edit,
@@ -32,6 +97,8 @@ body {
 
   .sidebar__search,
   .sidebar__sort,
+  .import__url,
+  .import__textarea,
   .filing__input,
   .source__input,
   .field__input,
@@ -108,9 +175,19 @@ body {
     font-size: 16.5px;
   }
 
-  .recipe-chip__meta {
+  .recipe-chip__meta,
+  .queued__meta {
     font-size: 13px;
   }
+
+  .queued__title {
+    font-size: 16.5px;
+  }
+
+  .queued__main {
+    padding: 11px 6px 11px 12px;
+  }
+
 
   .recipe-chip__star {
     padding: 0 14px 0 10px;

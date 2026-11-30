@@ -2,7 +2,14 @@ import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { app, shell } from 'electron'
 import { isSyncConfigured } from '../shared/firebase-config'
-import { FirestoreRecipes, refreshSession, signIn, SignedOutError, type Session } from '../shared/firebase'
+import {
+  FirestoreImports,
+  FirestoreRecipes,
+  refreshSession,
+  signIn,
+  SignedOutError,
+  type Session
+} from '../shared/firebase'
 import {
   hashContent,
   NeedsConfirmationError,
@@ -12,7 +19,8 @@ import {
   type LocalSide,
   type SyncBase
 } from '../shared/sync'
-import type { SyncOutcome, SyncStatus } from '../shared/types'
+import type { ImportSummary, SyncOutcome, SyncStatus } from '../shared/types'
+import { extractFromText, extractFromUrl } from './recipe/extract'
 import { markdownCodec, parseMarkdown, readSyncId, slugify, withSyncId } from '../shared/markdown'
 import { RecipeStore } from './recipe/store'
 import type { SettingsStore } from './settings'
@@ -180,6 +188,37 @@ export class SyncService {
     return this.session.idToken
   }
 
+  /**
+   * Imports what the phone queued, with the same importer as the URL box.
+   * Each one is deleted from the queue once its recipe is saved here, or
+   * marked with the reason it failed so the phone can say why. Failed ones
+   * stay put until the phone dismisses them; they aren't retried.
+   */
+  private async importQueued(uid: string): Promise<ImportSummary> {
+    const queue = new FirestoreImports(uid, () => this.token(), DEVICE)
+    const summary: ImportSummary = { sent: 0, imported: [], failed: 0 }
+    const options = { apiKey: this.settings.apiKey, model: this.settings.model }
+
+    for (const item of await queue.list()) {
+      if (item.error) continue
+      let extraction
+      try {
+        if (item.url) extraction = await extractFromUrl(item.url, options)
+        else if (item.text) {
+          extraction = await extractFromText(item.text, { ...options, sourceUrl: item.sourceUrl })
+        } else throw new Error('Nothing to import: no link or text.')
+      } catch (error) {
+        await queue.fail(item.id, error instanceof Error ? error.message : String(error))
+        summary.failed++
+        continue
+      }
+      const recipe = await this.store.create(extraction.recipe)
+      await queue.remove(item.id)
+      summary.imported.push(recipe.title)
+    }
+    return summary
+  }
+
   /** One sync at a time; a second press while one runs gets the same result. */
   run(allowDeletions = false): Promise<SyncOutcome> {
     this.running ??= this.runOnce(allowDeletions).finally(() => {
@@ -192,6 +231,10 @@ export class SyncService {
     const account = this.settings.syncAccount
     if (!isSyncConfigured() || !account) throw new Error('Sign in to sync in Settings.')
 
+    // Imports first, so the recipes they make go back to the phone in this
+    // same sync rather than the next one.
+    const imports = await this.importQueued(account.uid)
+
     const saved = (await this.readState())[this.stateKey(account.uid)]
     try {
       const summary = await runSync({
@@ -202,7 +245,7 @@ export class SyncService {
         saveBase: (base, finished) => this.writeState(account.uid, base, finished),
         allowDeletions
       })
-      return { kind: 'done', status: await this.status(), ...summary }
+      return { kind: 'done', status: await this.status(), ...summary, imports }
     } catch (error) {
       if (error instanceof NeedsConfirmationError) {
         return { kind: 'confirm', status: await this.status(), ...error.deletions }

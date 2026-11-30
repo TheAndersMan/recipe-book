@@ -95,6 +95,79 @@ interface FirestoreDocument {
   fields?: Record<string, { stringValue?: string; booleanValue?: boolean }>
 }
 
+type Token = () => Promise<string>
+
+function documentsUrl(uid: string, collection: string): string {
+  return (
+    `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}` +
+    `/databases/(default)/documents/users/${uid}/${collection}`
+  )
+}
+
+/**
+ * One authenticated Firestore REST call, with failures turned into messages a
+ * person can act on. `missingOk` lets a delete of something already gone
+ * count as done.
+ */
+async function firestoreRequest(
+  token: Token,
+  url: string,
+  init: RequestInit = {},
+  missingOk = false
+): Promise<Response> {
+  let response: Response
+  try {
+    response = await fetch(url, {
+      ...init,
+      signal: AbortSignal.timeout(20_000),
+      headers: {
+        ...(init.headers ?? {}),
+        Authorization: `Bearer ${await token()}`,
+        'Content-Type': 'application/json'
+      }
+    })
+  } catch (error) {
+    if (error instanceof SignedOutError) throw error
+    throw new Error('Couldn’t reach Firebase. Check your connection.')
+  }
+  if (response.ok || (missingOk && response.status === 404)) return response
+
+  const body = (await response.json().catch(() => ({}))) as {
+    error?: { status?: string; message?: string }
+  }
+  const status = body.error?.status
+  if (
+    response.status === 409 ||
+    status === 'FAILED_PRECONDITION' ||
+    status === 'ALREADY_EXISTS' ||
+    status === 'ABORTED'
+  ) {
+    throw new RemoteChangedError()
+  }
+  if (response.status === 401) throw new SignedOutError(AUTH_ERRORS.TOKEN_EXPIRED)
+  if (response.status === 403) {
+    throw new Error('Firebase refused access. Check that firestore.rules allows this account.')
+  }
+  throw new Error(`Firebase returned ${response.status}${body.error?.message ? `: ${body.error.message}` : ''}`)
+}
+
+/** Every document in a collection, following pages. */
+async function listDocuments(token: Token, url: string): Promise<FirestoreDocument[]> {
+  const documents: FirestoreDocument[] = []
+  let pageToken = ''
+  do {
+    const query = new URLSearchParams({ pageSize: '300' })
+    if (pageToken) query.set('pageToken', pageToken)
+    const page = (await (await firestoreRequest(token, `${url}?${query}`)).json()) as {
+      documents?: FirestoreDocument[]
+      nextPageToken?: string
+    }
+    documents.push(...(page.documents ?? []))
+    pageToken = page.nextPageToken ?? ''
+  } while (pageToken)
+  return documents
+}
+
 /**
  * One document per recipe at users/{uid}/recipes/{syncId}, holding the whole
  * markdown file as a string. A deleted recipe stays behind as a tombstone
@@ -103,79 +176,24 @@ interface FirestoreDocument {
 export class FirestoreRecipes implements RemoteSide {
   constructor(
     private readonly uid: string,
-    private readonly token: () => Promise<string>,
+    private readonly token: Token,
     private readonly device: string
   ) {}
 
   private get collection(): string {
-    return (
-      `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}` +
-      `/databases/(default)/documents/users/${this.uid}/recipes`
-    )
-  }
-
-  private async request(url: string, init: RequestInit = {}): Promise<Response> {
-    let response: Response
-    try {
-      response = await fetch(url, {
-        ...init,
-        signal: AbortSignal.timeout(20_000),
-        headers: {
-          ...(init.headers ?? {}),
-          Authorization: `Bearer ${await this.token()}`,
-          'Content-Type': 'application/json'
-        }
-      })
-    } catch (error) {
-      if (error instanceof SignedOutError) throw error
-      throw new Error('Couldn’t reach Firebase. Check your connection.')
-    }
-    if (response.ok) return response
-
-    const body = (await response.json().catch(() => ({}))) as {
-      error?: { status?: string; message?: string }
-    }
-    const status = body.error?.status
-    if (
-      response.status === 409 ||
-      status === 'FAILED_PRECONDITION' ||
-      status === 'ALREADY_EXISTS' ||
-      status === 'ABORTED'
-    ) {
-      throw new RemoteChangedError()
-    }
-    if (response.status === 401) throw new SignedOutError(AUTH_ERRORS.TOKEN_EXPIRED)
-    if (response.status === 403) {
-      throw new Error('Firebase refused access. Check that firestore.rules allows this account.')
-    }
-    throw new Error(`Firebase returned ${response.status}${body.error?.message ? `: ${body.error.message}` : ''}`)
+    return documentsUrl(this.uid, 'recipes')
   }
 
   async list(): Promise<RemoteEntry[]> {
-    const entries: RemoteEntry[] = []
-    let pageToken = ''
-
-    do {
-      const query = new URLSearchParams({ pageSize: '300' })
-      if (pageToken) query.set('pageToken', pageToken)
-      const page = (await (await this.request(`${this.collection}?${query}`)).json()) as {
-        documents?: FirestoreDocument[]
-        nextPageToken?: string
+    return (await listDocuments(this.token, this.collection)).map((doc) => {
+      const fields = doc.fields ?? {}
+      return {
+        syncId: doc.name.split('/').pop()!,
+        content: fields.deleted?.booleanValue ? null : (fields.markdown?.stringValue ?? null),
+        device: fields.device?.stringValue,
+        updateTime: doc.updateTime
       }
-
-      for (const doc of page.documents ?? []) {
-        const fields = doc.fields ?? {}
-        entries.push({
-          syncId: doc.name.split('/').pop()!,
-          content: fields.deleted?.booleanValue ? null : (fields.markdown?.stringValue ?? null),
-          device: fields.device?.stringValue,
-          updateTime: doc.updateTime
-        })
-      }
-      pageToken = page.nextPageToken ?? ''
-    } while (pageToken)
-
-    return entries
+    })
   }
 
   async put(syncId: string, content: string | null, expected: string | null): Promise<void> {
@@ -195,9 +213,85 @@ export class FirestoreRecipes implements RemoteSide {
       if (title) fields.title = { stringValue: title }
     }
 
-    await this.request(`${this.collection}/${syncId}?${precondition}`, {
+    await firestoreRequest(this.token, `${this.collection}/${syncId}?${precondition}`, {
       method: 'PATCH',
       body: JSON.stringify({ fields })
     })
+  }
+}
+
+/** A queued import as Firestore holds it. */
+export interface RemoteImport {
+  id: string
+  url?: string
+  text?: string
+  sourceUrl?: string
+  addedAt: string
+  /** Set by the Mac when it couldn't import this one. */
+  error?: string
+  updateTime: string
+}
+
+/**
+ * Recipes waiting to be imported, at users/{uid}/imports/{id}. The phone adds
+ * them; the Mac imports each one and deletes it, or marks it with the reason
+ * it couldn't. A document disappearing is how the phone learns it worked.
+ */
+export class FirestoreImports {
+  constructor(
+    private readonly uid: string,
+    private readonly token: Token,
+    private readonly device: string
+  ) {}
+
+  private get collection(): string {
+    return documentsUrl(this.uid, 'imports')
+  }
+
+  async list(): Promise<RemoteImport[]> {
+    return (await listDocuments(this.token, this.collection)).map((doc) => {
+      const fields = doc.fields ?? {}
+      return {
+        id: doc.name.split('/').pop()!,
+        url: fields.url?.stringValue,
+        text: fields.text?.stringValue,
+        sourceUrl: fields.sourceUrl?.stringValue,
+        addedAt: fields.addedAt?.stringValue ?? doc.updateTime,
+        error: fields.error?.stringValue,
+        updateTime: doc.updateTime
+      }
+    })
+  }
+
+  /** Adding the same id twice is harmless: the second is already there. */
+  async add(item: { id: string; url?: string; text?: string; sourceUrl?: string; addedAt: string }): Promise<void> {
+    const fields: FirestoreDocument['fields'] = {
+      addedAt: { stringValue: item.addedAt },
+      device: { stringValue: this.device }
+    }
+    if (item.url) fields.url = { stringValue: item.url }
+    if (item.text) fields.text = { stringValue: item.text }
+    if (item.sourceUrl) fields.sourceUrl = { stringValue: item.sourceUrl }
+    try {
+      await firestoreRequest(this.token, `${this.collection}/${item.id}?currentDocument.exists=false`, {
+        method: 'PATCH',
+        body: JSON.stringify({ fields })
+      })
+    } catch (error) {
+      if (!(error instanceof RemoteChangedError)) throw error
+    }
+  }
+
+  /** Records why an import failed, leaving the rest of the document alone. */
+  async fail(id: string, message: string): Promise<void> {
+    await firestoreRequest(
+      this.token,
+      `${this.collection}/${id}?updateMask.fieldPaths=error&currentDocument.exists=true`,
+      { method: 'PATCH', body: JSON.stringify({ fields: { error: { stringValue: message } } }) }
+    )
+  }
+
+  async remove(id: string): Promise<void> {
+    await firestoreRequest(this.token, `${this.collection}/${id}`, { method: 'DELETE' }, true)
   }
 }

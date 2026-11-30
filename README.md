@@ -209,7 +209,8 @@ text, so the two apps must write a recipe byte-for-byte identically.
 `src/web/` is a home-screen web app for the iPhone. It's the same React app as
 the Mac's renderer: `src/web/api.ts` stands in for the Electron preload, with
 the same `window.api` surface, and the UI checks `window.api.platform` to hide
-what the phone can't do: import, print, PDF, and the recipe folder.
+what the phone can't do: print, PDF, the recipe folder, and importing
+directly (see below).
 
 - **Storage.** Recipes live in IndexedDB as the same markdown text the Mac
   keeps in files, keyed by sync id, which also serves as the recipe id there.
@@ -222,6 +223,27 @@ what the phone can't do: import, print, PDF, and the recipe folder.
 - **Layout.** `src/web/phone.css` is loaded only by this build, so it can't
   affect the Mac. On a narrow screen the list and the recipe take turns, and
   controls that waited for a mouse hover are shown outright.
+
+### Importing from the phone
+
+A web page can't fetch another site's pages (browsers block it unless the site
+opts in, and recipe sites don't), and the Claude fallback needs an API key that
+can't ship in public code. So the phone doesn't import. Its import box saves
+the link or pasted text to a queue, and the Mac imports it:
+
+1. **Phone sync** sends the queue to `users/{uid}/imports/{id}` in Firestore.
+2. **Mac sync** first works through that queue with the same importer as the
+   URL box. Each import that succeeds becomes a recipe file and is deleted from
+   the queue. Each one that fails is marked with the reason, and isn't retried.
+   The recipe sync runs after that, so new recipes go up in the same sync.
+3. **The next phone sync** brings the recipes down. Links that vanished from the
+   queue were imported. Failed ones show their reason under *Waiting for your
+   Mac* until you dismiss them.
+
+The queue is kept on the phone first, so saving a link works offline. Every
+step happens on a sync you start; nothing runs in the background. Doing this
+on the phone alone would need a server to fetch pages, which on Firebase means
+a Cloud Function and the pay-as-you-go plan.
 
 ```bash
 npm run web:dev       # local dev server on :5198

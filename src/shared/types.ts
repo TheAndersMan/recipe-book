@@ -95,8 +95,40 @@ export interface SyncStatus {
   /** Set while signed in. */
   email?: string
   lastSync?: string
-  /** Recipes added, edited or deleted here since the last sync. */
+  /** Recipes added, edited or deleted here since the last sync, plus queued imports. */
   pending: number
+}
+
+/**
+ * A recipe saved on the phone for the Mac to import. The phone can't fetch
+ * other sites' pages (browsers forbid it), so it queues the link and the Mac
+ * imports it on its next sync.
+ */
+export interface QueuedImport {
+  id: string
+  url?: string
+  /** Pasted recipe text, read by Claude on the Mac. */
+  text?: string
+  /** Where pasted text came from, if known. */
+  sourceUrl?: string
+  addedAt: string
+  /**
+   * queued: still only on this phone, goes up at the next sync.
+   * sent: in Firebase, waiting for the Mac.
+   * failed: the Mac tried and couldn't; `error` says why.
+   */
+  state: 'queued' | 'sent' | 'failed'
+  error?: string
+}
+
+/** What a sync did with queued imports, on whichever device ran it. */
+export interface ImportSummary {
+  /** Phone: links sent up for the Mac. */
+  sent: number
+  /** Mac: titles of recipes imported from the queue. */
+  imported: string[]
+  /** Mac: links it couldn't import, now marked with the reason. */
+  failed: number
 }
 
 export type SyncOutcome =
@@ -108,6 +140,7 @@ export type SyncOutcome =
       deletedHere: number
       deletedThere: number
       copies: string[]
+      imports: ImportSummary
     }
   /** Stopped before deleting a suspicious number of recipes; rerun to confirm. */
   | { kind: 'confirm'; status: SyncStatus; here: number; there: number }

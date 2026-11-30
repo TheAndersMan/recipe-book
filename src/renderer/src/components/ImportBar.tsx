@@ -5,19 +5,28 @@ interface Props {
   hasApiKey: boolean
   onImported: (result: ImportResult) => void
   onError: (message: string) => void
+  /**
+   * The phone's version: it can't fetch other sites, so instead of importing
+   * it saves the link or text for the Mac to import at its next sync.
+   */
+  onQueued?: () => void
 }
 
-export default function ImportBar({ hasApiKey, onImported, onError }: Props): JSX.Element {
+export default function ImportBar({ hasApiKey, onImported, onError, onQueued }: Props): JSX.Element {
   const [url, setUrl] = useState('')
   const [pasteOpen, setPasteOpen] = useState(false)
   const [pasted, setPasted] = useState('')
   const [pastedSource, setPastedSource] = useState('')
   const [busy, setBusy] = useState(false)
 
-  async function run(work: () => Promise<ImportResult>): Promise<void> {
+  const queueing = Boolean(onQueued)
+
+  async function run(work: () => Promise<ImportResult | void>): Promise<void> {
     setBusy(true)
     try {
-      onImported(await work())
+      const result = await work()
+      if (result) onImported(result)
+      else onQueued?.()
       setUrl('')
       setPasted('')
       setPastedSource('')
@@ -36,13 +45,18 @@ export default function ImportBar({ hasApiKey, onImported, onError }: Props): JS
         onSubmit={(event) => {
           event.preventDefault()
           if (!url.trim() || busy) return
-          void run(() => window.api.importUrl(url))
+          void run(async () =>
+            queueing ? void (await window.api.imports.add({ url })) : window.api.importUrl(url)
+          )
         }}
       >
         <input
           className="import__url"
-          type="text"
-          placeholder="Paste a recipe URL"
+          type={queueing ? 'url' : 'text'}
+          inputMode="url"
+          autoCapitalize="off"
+          autoCorrect="off"
+          placeholder={queueing ? 'Paste a recipe link' : 'Paste a recipe URL'}
           value={url}
           spellCheck={false}
           onChange={(event) => setUrl(event.target.value)}
@@ -67,7 +81,12 @@ export default function ImportBar({ hasApiKey, onImported, onError }: Props): JS
           onSubmit={(event) => {
             event.preventDefault()
             if (!pasted.trim() || busy) return
-            void run(() => window.api.importText(pasted, pastedSource.trim() || undefined))
+            const source = pastedSource.trim() || undefined
+            void run(async () =>
+              queueing
+                ? void (await window.api.imports.add({ text: pasted, sourceUrl: source }))
+                : window.api.importText(pasted, source)
+            )
           }}
         >
           <textarea
@@ -93,10 +112,10 @@ export default function ImportBar({ hasApiKey, onImported, onError }: Props): JS
               type="submit"
               disabled={busy || !pasted.trim()}
             >
-              {busy ? 'Working…' : 'Extract'}
+              {busy ? 'Working…' : queueing ? 'Save' : 'Extract'}
             </button>
           </div>
-          {!hasApiKey && (
+          {!hasApiKey && !queueing && (
             <p className="import__hint">
               Pasted text is read by Claude — add an API key in Settings first.
             </p>

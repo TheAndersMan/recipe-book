@@ -1,5 +1,11 @@
-import { useMemo, useState, type JSX } from 'react'
-import { SORT_LABELS, type RecipeSummary, type SortMode, type SyncStatus } from '../../../shared/types'
+import { useMemo, useState, type JSX, type ReactNode } from 'react'
+import {
+  SORT_LABELS,
+  type QueuedImport,
+  type RecipeSummary,
+  type SortMode,
+  type SyncStatus
+} from '../../../shared/types'
 import { groupSummaries, sortSummaries } from '../sorting'
 
 interface Props {
@@ -16,6 +22,31 @@ interface Props {
   /** An editor is open; syncing now could overwrite the draft's recipe. */
   syncBlocked: boolean
   onSync: () => void
+  /** The phone's import queue; the section only shows when it has something. */
+  queued: QueuedImport[]
+  onRemoveQueued: (id: string) => void
+  /** Shown under the heading: the phone's import box. */
+  children?: ReactNode
+}
+
+/** "budgetbytes.com/one-pan-salmon" for a link, the opening words for pasted text. */
+function queuedLabel(item: QueuedImport): string {
+  if (item.url) {
+    try {
+      const url = new URL(item.url)
+      return `${url.hostname.replace(/^www\./, '')}${url.pathname === '/' ? '' : url.pathname}`
+    } catch {
+      return item.url
+    }
+  }
+  const words = (item.text ?? '').replace(/\s+/g, ' ').trim()
+  return words.length > 48 ? `${words.slice(0, 48)}…` : words
+}
+
+function queuedState(item: QueuedImport): string {
+  if (item.state === 'failed') return `Couldn’t import: ${item.error ?? 'no reason given'}`
+  if (item.state === 'sent') return 'Waiting for your Mac to sync'
+  return 'Goes to your Mac at your next sync'
 }
 
 function SyncIcon(): JSX.Element {
@@ -88,7 +119,10 @@ export default function Sidebar({
   sync,
   syncing,
   syncBlocked,
-  onSync
+  onSync,
+  queued,
+  onRemoveQueued,
+  children
 }: Props): JSX.Element {
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -148,6 +182,8 @@ export default function Sidebar({
 
       {sync?.configured && <p className="sidebar__sync">{syncLine(sync, syncing)}</p>}
 
+      {children}
+
       <input
         className="sidebar__search"
         type="search"
@@ -168,6 +204,36 @@ export default function Sidebar({
           </option>
         ))}
       </select>
+
+      {queued.length > 0 && (
+        <section className="group">
+          <div className="group__head group__head--static">
+            <span className="group__label">Waiting for your Mac</span>
+            <span className="group__count">{queued.length}</span>
+          </div>
+          <ul className="sidebar__list">
+            {queued.map((item) => (
+              <li
+                key={item.id}
+                className={`queued${item.state === 'failed' ? ' queued--failed' : ''}`}
+              >
+                <div className="queued__main">
+                  <span className="queued__title">{queuedLabel(item)}</span>
+                  <span className="queued__meta">{queuedState(item)}</span>
+                </div>
+                <button
+                  className="queued__remove"
+                  title="Remove"
+                  aria-label="Remove from the import queue"
+                  onClick={() => onRemoveQueued(item.id)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {groups.map((group) => {
         const isCollapsed = collapsed.has(group.key)
