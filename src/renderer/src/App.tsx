@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import type {
   ImportResult,
   QueuedImport,
@@ -12,6 +12,7 @@ import ImportBar from './components/ImportBar'
 import RecipeView from './components/RecipeView'
 import SettingsPanel from './components/SettingsPanel'
 import Sidebar from './components/Sidebar'
+import { useSwipeBack } from './swipeBack'
 import { applyAppearance } from './theme'
 
 export interface Notice {
@@ -88,16 +89,35 @@ export default function App(): JSX.Element {
   const select = useCallback(async (id: string) => {
     setBanner(null)
     const recipe = await window.api.recipes.get(id)
-    if (!selectedRef.current) listScroll.current = window.scrollY
+    if (!selectedRef.current) {
+      listScroll.current = window.scrollY
+      // Where the list sat on screen, so a swipe back can show it there.
+      const top = document.querySelector('.sidebar')?.getBoundingClientRect().top ?? 0
+      document.documentElement.style.setProperty('--list-top', `${top}px`)
+    }
     setSelected(recipe)
     window.scrollTo(0, 0)
   }, [])
 
+  /** Set by back(); the list's scroll is put back once it has rendered again. */
+  const restoreList = useRef(false)
+
   const back = useCallback(() => {
+    restoreList.current = true
     setSelected(null)
     setBanner(null)
-    requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
   }, [])
+
+  // A layout effect: after the list is back in the page, before it's painted,
+  // so it never shows at the top for a frame first.
+  useLayoutEffect(() => {
+    if (selected || !restoreList.current) return
+    restoreList.current = false
+    window.scrollTo(0, listScroll.current)
+  }, [selected])
+
+  // Off while editing, so a stray swipe can't throw away an unsaved edit.
+  useSwipeBack(WEB && selected !== null && !editing && !showSettings, back)
 
   const onImported = useCallback(
     async (result: ImportResult) => {

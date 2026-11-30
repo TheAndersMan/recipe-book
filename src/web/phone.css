@@ -19,13 +19,23 @@ body {
 
 /* ---- the import box, at the top of the list, and its queue ---- */
 
-/* Stacked, since the list column is narrow: field above, buttons below. */
+/*
+ * Stacked, since the list column is narrow: field above, buttons below. The
+ * gap and heights match the search and sort boxes under it, so the whole
+ * column keeps one rhythm.
+ */
 .sidebar .import {
   margin: 0;
 }
 
 .sidebar .import__row {
   flex-wrap: wrap;
+  gap: 12px 10px;
+}
+
+.sidebar .import__paste {
+  margin-top: 12px;
+  gap: 12px;
 }
 
 .sidebar .import__url {
@@ -162,7 +172,9 @@ body {
   }
 
   .sidebar__search,
-  .sidebar__sort {
+  .sidebar__sort,
+  .sidebar .import__url,
+  .sidebar .import__row .button {
     padding: 10px 12px;
     border-radius: 10px;
   }
@@ -224,6 +236,31 @@ body {
 
   .app:not(.app--reading) .banner {
     margin: 0;
+  }
+
+  /*
+   * Mid-swipe back to the list (see swipeBack.ts): the list is shown
+   * underneath, pinned where it was left, and the recipe slides over it.
+   */
+  body:has(.app--swiping) {
+    background: var(--sidebar);
+  }
+
+  .app--reading.app--swiping .sidebar {
+    display: flex;
+    position: fixed;
+    top: var(--list-top, 0px);
+    left: 0;
+    right: 0;
+    z-index: 0;
+  }
+
+  .app--swiping .main {
+    position: relative;
+    z-index: 1;
+    min-height: 100vh;
+    background: var(--paper);
+    box-shadow: -10px 0 30px rgba(0, 0, 0, 0.18);
   }
 
   .back-button {
