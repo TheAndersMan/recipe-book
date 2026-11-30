@@ -4,8 +4,8 @@
  * controlled by sign-in and by firestore.rules, which only admit one account.
  */
 export const FIREBASE_CONFIG = {
-  apiKey: '',
-  projectId: ''
+  apiKey: 'AIzaSyD0jBQz7lGlV2VzLb2UU2ICmZHegn9hqfE',
+  projectId: 'recipe-book-95aaa'
 }
 
 export function isSyncConfigured(): boolean {
