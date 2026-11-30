@@ -20,6 +20,9 @@ export interface Notice {
   action?: { label: string; path: string }
 }
 
+/** The phone build: no importer, no files, and the list and recipe take turns on screen. */
+const WEB = window.api.platform === 'web'
+
 export default function App(): JSX.Element {
   const [summaries, setSummaries] = useState<RecipeSummary[]>([])
   const [folders, setFolders] = useState<string[]>([])
@@ -60,18 +63,35 @@ export default function App(): JSX.Element {
       const loaded = await window.api.settings.get()
       applyAppearance(loaded.appearance)
       setSettings(loaded)
-      await refresh()
+      const list = await refresh()
       // No key and nothing saved yet — send them to settings on first run.
       if (!loaded.hasApiKey) setShowSettings(true)
+      // A fresh phone has nothing until it signs in and syncs.
+      if (WEB && !list.length && !(await window.api.sync.status()).email) setShowSettings(true)
     })()
   }, [refresh])
 
   const selectedRef = useRef<Recipe | null>(null)
   selectedRef.current = selected
 
+  /**
+   * On the phone the list and the recipe share one scrolling page, so the
+   * list's position is saved on the way in and put back on the way out.
+   */
+  const listScroll = useRef(0)
+
   const select = useCallback(async (id: string) => {
     setBanner(null)
-    setSelected(await window.api.recipes.get(id))
+    const recipe = await window.api.recipes.get(id)
+    if (!selectedRef.current) listScroll.current = window.scrollY
+    setSelected(recipe)
+    window.scrollTo(0, 0)
+  }, [])
+
+  const back = useCallback(() => {
+    setSelected(null)
+    setBanner(null)
+    requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
   }, [])
 
   const onImported = useCallback(
@@ -99,7 +119,7 @@ export default function App(): JSX.Element {
         const outcome = await window.api.sync.run(allowDeletions)
         if (outcome.kind === 'confirm') {
           setSyncStatus(outcome.status)
-          if (window.confirm(deletionWarning(outcome.here, outcome.there))) {
+          if (window.confirm(deletionWarning(outcome.here, outcome.there, WEB))) {
             await sync(true)
           }
           return
@@ -116,7 +136,7 @@ export default function App(): JSX.Element {
           )
           setSelected(match ? await window.api.recipes.get(match.id) : null)
         }
-        setBanner({ tone: 'note', text: describeSync(outcome) })
+        setBanner({ tone: 'note', text: describeSync(outcome, WEB) })
       } catch (error) {
         setBanner({ tone: 'error', text: error instanceof Error ? error.message : String(error) })
         await refresh()
@@ -137,10 +157,10 @@ export default function App(): JSX.Element {
   )
 
   return (
-    <div className="app">
+    <div className={`app${WEB ? ' app--web' : ''}${selected ? ' app--reading' : ''}`}>
       {/* Content fills the frameless window, so the top strip has to opt into
           being a drag handle or there's nothing to grab the window by. */}
-      <div className="titlebar no-print" />
+      {!WEB && <div className="titlebar no-print" />}
 
       <Sidebar
         summaries={summaries}
@@ -163,11 +183,19 @@ export default function App(): JSX.Element {
 
       <main className="main">
         <div className="no-print">
-          <ImportBar
-            hasApiKey={settings?.hasApiKey ?? false}
-            onImported={onImported}
-            onError={(text) => setBanner({ tone: 'error', text })}
-          />
+          {/* Only shown where the list and recipe take turns — see phone.css. */}
+          {selected && (
+            <button className="back-button" onClick={back}>
+              <span aria-hidden="true">‹</span> Recipes
+            </button>
+          )}
+          {!WEB && (
+            <ImportBar
+              hasApiKey={settings?.hasApiKey ?? false}
+              onImported={onImported}
+              onError={(text) => setBanner({ tone: 'error', text })}
+            />
+          )}
           {banner && (
             <div className={`banner banner--${banner.tone}`}>
               <span className="banner__text">{banner.text}</span>
@@ -231,20 +259,29 @@ export default function App(): JSX.Element {
   )
 }
 
-function deletionWarning(here: number, there: number): string {
+function deletionWarning(here: number, there: number, web: boolean): string {
+  const recipes = (n: number): string => `${n} recipe${n === 1 ? '' : 's'}`
   const parts = [
-    here ? `move ${here} recipe${here === 1 ? '' : 's'} on this Mac to the Trash` : '',
+    here
+      ? web
+        ? `delete ${recipes(here)} from this phone`
+        : `move ${recipes(here)} on this Mac to the Trash`
+      : '',
     there ? `delete ${there} recipe${there === 1 ? '' : 's'} from your other devices` : ''
   ].filter(Boolean)
   return `This sync would ${parts.join(' and ')}. That's more than usual — sync anyway?`
 }
 
-function describeSync(outcome: Extract<SyncOutcome, { kind: 'done' }>): string {
+function describeSync(outcome: Extract<SyncOutcome, { kind: 'done' }>, web: boolean): string {
   const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
   const parts = [
     outcome.sent ? `sent ${plural(outcome.sent, 'change')}` : '',
     outcome.received ? `received ${plural(outcome.received, 'change')}` : '',
-    outcome.deletedHere ? `moved ${plural(outcome.deletedHere, 'deleted recipe')} to the Trash` : '',
+    outcome.deletedHere
+      ? web
+        ? `deleted ${plural(outcome.deletedHere, 'recipe')} here`
+        : `moved ${plural(outcome.deletedHere, 'deleted recipe')} to the Trash`
+      : '',
     outcome.deletedThere ? `removed ${plural(outcome.deletedThere, 'recipe')} from other devices` : ''
   ].filter(Boolean)
 
@@ -262,7 +299,11 @@ function EmptyState({ count }: { count: number }): JSX.Element {
     <div className="empty">
       <h1>Recipe Book</h1>
       <p>
-        {count === 0
+        {WEB
+          ? count === 0
+            ? 'Nothing on this phone yet. Sign in under Settings, then sync to bring your recipes over.'
+            : 'Pick a recipe from the list.'
+          : count === 0
           ? 'Paste a recipe URL above. The recipe gets pulled out and saved as a clean page — no ads, no life story.'
           : 'Pick a recipe from the list, or paste a new URL above.'}
       </p>

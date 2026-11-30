@@ -198,8 +198,44 @@ the comparison is on file contents. Writes carry Firestore preconditions, so if
 another device syncs at the same moment, one of them is told to sync again
 rather than overwriting the other.
 
-The sync engine and the Firebase client use plain `fetch` and no Node or
-Electron APIs, so the phone app will run the same code against its own storage.
+The sync engine, the Firebase client and the markdown format
+(`src/shared/markdown.ts`) use plain `fetch` and no Node or Electron APIs, so
+the phone app runs the same code against its own storage. Sharing the format
+matters as much as sharing the engine: recipes are compared by hashing their
+text, so the two apps must write a recipe byte-for-byte identically.
+
+## The phone app
+
+`src/web/` is a home-screen web app for the iPhone. It's the same React app as
+the Mac's renderer: `src/web/api.ts` stands in for the Electron preload, with
+the same `window.api` surface, and the UI checks `window.api.platform` to hide
+what the phone can't do: import, print, PDF, and the recipe folder.
+
+- **Storage.** Recipes live in IndexedDB as the same markdown text the Mac
+  keeps in files, keyed by sync id, which also serves as the recipe id there.
+  There are no filenames to follow a title, so a rename is just an edit.
+  Home-screen apps on iOS are exempt from Safari's seven-day storage cleanup.
+- **Offline.** `sw.js` caches every file of the build on install, so the app
+  opens with no connection. The build generates it (see `vite.web.config.ts`),
+  and its cache name is a hash of the build: a deploy produces a new `sw.js`,
+  which the phone picks up on its next launch while online.
+- **Layout.** `src/web/phone.css` is loaded only by this build, so it can't
+  affect the Mac. On a narrow screen the list and the recipe take turns, and
+  controls that waited for a mouse hover are shown outright.
+
+```bash
+npm run web:dev       # local dev server on :5198
+npm run web:build     # production build in dist-web/
+npm run web:deploy    # build, then deploy hosting + firestore.rules
+```
+
+Deploying uses the Firebase CLI through `npx`, signed in once with
+`npx firebase-tools login`. `firebase.json` sets the site's security headers;
+the Content-Security-Policy allows only Firebase's three API hosts.
+
+On the iPhone: open the site in Safari, Share → **Add to Home Screen**, then
+open it from the home screen and sign in under Settings. Use the home-screen
+app, not the Safari tab: they keep separate storage.
 
 ## Scaling
 
@@ -341,15 +377,20 @@ src/
       jsonld.ts    rung 1
       microdata.ts rung 2
       claude.ts    rung 3
-      store.ts     markdown read/write
+      store.ts     the recipe folder: list, read, write, rename
       html.ts      text extraction, duration formatting
     settings.ts    Keychain-backed config
     sync.ts        the recipe folder as sync sees it; sign-in
     ipc.ts         the renderer's entire surface area
   preload/         contextBridge; unwraps {ok,value|error} into promises
-  renderer/        React UI
+  renderer/        React UI, shared by both apps
+  web/             the phone app
+    api.ts         window.api over IndexedDB and Firebase
+    db.ts          IndexedDB storage
+    phone.css      touch and narrow-screen layout
   shared/
     types.ts       types both sides use
+    markdown.ts    the recipe file format
     sync.ts        the sync rules, shared with the phone
     firebase.ts    Firebase auth + Firestore over REST
 ```

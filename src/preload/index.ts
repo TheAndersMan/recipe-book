@@ -3,6 +3,7 @@ import type {
   Appearance,
   ExportResult,
   ImportResult,
+  Platform,
   Recipe,
   RecipeSummary,
   Settings,
@@ -25,6 +26,7 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
 }
 
 const api = {
+  platform: 'mac' as Platform,
   settings: {
     get: (): Promise<Settings> => invoke('settings:get'),
     set: (patch: {

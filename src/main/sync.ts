@@ -10,11 +10,11 @@ import {
   runSync,
   type LocalEntry,
   type LocalSide,
-  type SyncBase,
-  type SyncCodec
+  type SyncBase
 } from '../shared/sync'
 import type { SyncOutcome, SyncStatus } from '../shared/types'
-import { parseMarkdown, readSyncId, RecipeStore, slugify, toMarkdown, withSyncId } from './recipe/store'
+import { markdownCodec, parseMarkdown, readSyncId, slugify, withSyncId } from '../shared/markdown'
+import { RecipeStore } from './recipe/store'
 import type { SettingsStore } from './settings'
 
 const DEVICE = 'Mac'
@@ -75,12 +75,6 @@ class FolderSide implements LocalSide {
     await shell.trashItem(this.store.pathFor(id)).catch(() => undefined)
     this.files.delete(syncId)
   }
-}
-
-const codec: SyncCodec = {
-  title: (content) => parseMarkdown(content, 'recipe').title,
-  copyAs: (content, syncId, title) =>
-    toMarkdown({ ...parseMarkdown(content, 'recipe'), title, syncId })
 }
 
 interface StateFile {
@@ -203,7 +197,7 @@ export class SyncService {
       const summary = await runSync({
         local: new FolderSide(this.store),
         remote: new FirestoreRecipes(account.uid, () => this.token(), DEVICE),
-        codec,
+        codec: markdownCodec,
         base: saved?.base ?? {},
         saveBase: (base, finished) => this.writeState(account.uid, base, finished),
         allowDeletions

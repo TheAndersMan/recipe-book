@@ -216,7 +216,15 @@ export default function Sidebar({
       {summaries.length > 0 && matched === 0 && (
         <p className="sidebar__empty">Nothing matches “{query}”.</p>
       )}
-      {summaries.length === 0 && <p className="sidebar__empty">No recipes saved yet.</p>}
+      {summaries.length === 0 && (
+        <p className="sidebar__empty">
+          {window.api.platform !== 'web'
+            ? 'No recipes saved yet.'
+            : sync?.email
+              ? 'No recipes on this phone yet. Press sync to bring them over.'
+              : 'No recipes on this phone yet. Sign in under Settings, then sync.'}
+        </p>
+      )}
     </aside>
   )
 }

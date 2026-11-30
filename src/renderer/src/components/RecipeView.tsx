@@ -13,6 +13,9 @@ import AutoTextarea from './AutoTextarea'
 /** Offered scale factors. Half and double are the ones people actually want. */
 const SCALE_STEPS = [0.5, 1, 1.5, 2, 3]
 
+/** No printing, PDFs or files on the phone. */
+const WEB = window.api.platform === 'web'
+
 /** The two lists that can be edited as text. */
 type ListField = 'ingredients' | 'instructions'
 
@@ -464,57 +467,64 @@ export default function RecipeView({
         </div>
 
         <div className="recipe__actions no-print">
-          <button
-            className="button"
-            disabled={busy !== null}
-            onClick={async () => {
-              setBusy('print')
-              try {
-                // Size it to one page before handing off to the print dialog.
-                await window.api.recipes.fitPrintZoom()
-                window.print()
-              } catch (error) {
-                fail(error)
-              } finally {
-                setBusy(null)
-              }
-            }}
-          >
-            {busy === 'print' ? 'Preparing…' : 'Print'}
-          </button>
-          <button
-            className="button"
-            disabled={busy !== null}
-            onClick={async () => {
-              setBusy('pdf')
-              try {
-                const saved = await window.api.recipes.exportPdf(recipe.title)
-                if (saved) {
-                  onNotice({
-                    tone: 'note',
-                    text:
-                      saved.pages > 1
-                        ? `Saved as ${saved.pages} pages — this one is too long to fit on one.`
-                        : 'Saved as a single page.',
-                    action: { label: 'Open in Preview', path: saved.path }
-                  })
-                }
-              } catch (error) {
-                fail(error)
-              } finally {
-                setBusy(null)
-              }
-            }}
-          >
-            {busy === 'pdf' ? 'Saving…' : 'Save PDF'}
-          </button>
-          <button className="button" onClick={() => void window.api.recipes.reveal(recipe.id)}>
-            Show file
-          </button>
+          {!WEB && (
+            <>
+              <button
+                className="button"
+                disabled={busy !== null}
+                onClick={async () => {
+                  setBusy('print')
+                  try {
+                    // Size it to one page before handing off to the print dialog.
+                    await window.api.recipes.fitPrintZoom()
+                    window.print()
+                  } catch (error) {
+                    fail(error)
+                  } finally {
+                    setBusy(null)
+                  }
+                }}
+              >
+                {busy === 'print' ? 'Preparing…' : 'Print'}
+              </button>
+              <button
+                className="button"
+                disabled={busy !== null}
+                onClick={async () => {
+                  setBusy('pdf')
+                  try {
+                    const saved = await window.api.recipes.exportPdf(recipe.title)
+                    if (saved) {
+                      onNotice({
+                        tone: 'note',
+                        text:
+                          saved.pages > 1
+                            ? `Saved as ${saved.pages} pages — this one is too long to fit on one.`
+                            : 'Saved as a single page.',
+                        action: { label: 'Open in Preview', path: saved.path }
+                      })
+                    }
+                  } catch (error) {
+                    fail(error)
+                  } finally {
+                    setBusy(null)
+                  }
+                }}
+              >
+                {busy === 'pdf' ? 'Saving…' : 'Save PDF'}
+              </button>
+              <button className="button" onClick={() => void window.api.recipes.reveal(recipe.id)}>
+                Show file
+              </button>
+            </>
+          )}
           <button
             className="button button--danger"
             onClick={() => {
-              if (confirm(`Delete “${recipe.title}”? This removes the file from disk.`)) {
+              const where = WEB
+                ? 'This removes it from this phone, and from your other devices when you next sync.'
+                : 'This removes the file from disk.'
+              if (confirm(`Delete “${recipe.title}”? ${where}`)) {
                 onDelete(recipe.id)
               }
             }}

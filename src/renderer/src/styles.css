@@ -486,6 +486,11 @@ select {
   opacity: 0.6;
 }
 
+/* The phone's way back from a recipe to the list; see web/phone.css. */
+.back-button {
+  display: none;
+}
+
 .empty {
   max-width: 520px;
   margin: 18vh auto 0;

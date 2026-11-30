@@ -21,6 +21,8 @@ interface Props {
   }) => Promise<void>
 }
 
+const WEB = window.api.platform === 'web'
+
 const TEXT_SIZES: { label: string; value: number }[] = [
   { label: 'Small', value: 0.9 },
   { label: 'Default', value: 1 },
@@ -60,6 +62,9 @@ export default function SettingsPanel({
       <div className="modal__panel" onClick={(event) => event.stopPropagation()}>
         <h2>Settings</h2>
 
+        {/* On the phone sync is the first thing to set up; on the Mac it's an extra. */}
+        {WEB && sync?.configured && <SyncSection status={sync} onStatus={onSyncStatus} />}
+
         <label className="field">
           <span className="field__label">Theme</span>
           <div className="choices">
@@ -73,9 +78,11 @@ export default function SettingsPanel({
               </button>
             ))}
           </div>
-          <span className="field__hint">
-            Screen only — printing and PDF export are always ink on white.
-          </span>
+          {!WEB && (
+            <span className="field__hint">
+              Screen only — printing and PDF export are always ink on white.
+            </span>
+          )}
         </label>
 
         <label className="field">
@@ -141,86 +148,89 @@ export default function SettingsPanel({
           </div>
         </label>
 
-        {sync?.configured && <SyncSection status={sync} onStatus={onSyncStatus} />}
+        {!WEB && sync?.configured && <SyncSection status={sync} onStatus={onSyncStatus} />}
 
         {/* Set once and forgotten, so it starts collapsed — unless there's no
-            key yet, which is the one time it's the reason you opened this. */}
-        <details className="advanced" open={!settings.hasApiKey}>
-          <summary className="advanced__summary">Advanced</summary>
-          <div className="advanced__body">
-            <label className="field">
-              <span className="field__label">Anthropic API key</span>
-              <input
-                type="password"
-                className="field__input"
-                placeholder={settings.hasApiKey ? '•••••••• (saved)' : 'sk-ant-…'}
-                value={key}
-                spellCheck={false}
-                onChange={(event) => setKey(event.target.value)}
-              />
-              <span className="field__hint">
-                Only used when a page has no structured recipe data, and for pasted text. Stored
-                encrypted in your login Keychain — never written to the recipe files.
-              </span>
-            </label>
+            key yet, which is the one time it's the reason you opened this.
+            None of it applies on the phone, which has no importer or folder. */}
+        {!WEB && (
+          <details className="advanced" open={!settings.hasApiKey}>
+            <summary className="advanced__summary">Advanced</summary>
+            <div className="advanced__body">
+              <label className="field">
+                <span className="field__label">Anthropic API key</span>
+                <input
+                  type="password"
+                  className="field__input"
+                  placeholder={settings.hasApiKey ? '•••••••• (saved)' : 'sk-ant-…'}
+                  value={key}
+                  spellCheck={false}
+                  onChange={(event) => setKey(event.target.value)}
+                />
+                <span className="field__hint">
+                  Only used when a page has no structured recipe data, and for pasted text. Stored
+                  encrypted in your login Keychain — never written to the recipe files.
+                </span>
+              </label>
 
-            <div className="field__row">
-              <button
-                className="button button--primary"
-                disabled={saving || !key.trim()}
-                onClick={saveKey}
-              >
-                Save key
-              </button>
-              {settings.hasApiKey && (
-                <button
-                  className="button button--danger"
-                  disabled={saving}
-                  onClick={async () => {
-                    setSaving(true)
-                    await onChange({ apiKey: null })
-                    setSaving(false)
-                  }}
-                >
-                  Remove key
-                </button>
-              )}
-            </div>
-
-            <label className="field">
-              <span className="field__label">Recipe folder</span>
               <div className="field__row">
-                <code className="field__path">{settings.recipesDir}</code>
                 <button
-                  className="button"
-                  onClick={async () => {
-                    const picked = await window.api.settings.pickDir()
-                    if (picked) await onChange({})
-                  }}
+                  className="button button--primary"
+                  disabled={saving || !key.trim()}
+                  onClick={saveKey}
                 >
-                  Change
+                  Save key
                 </button>
+                {settings.hasApiKey && (
+                  <button
+                    className="button button--danger"
+                    disabled={saving}
+                    onClick={async () => {
+                      setSaving(true)
+                      await onChange({ apiKey: null })
+                      setSaving(false)
+                    }}
+                  >
+                    Remove key
+                  </button>
+                )}
               </div>
-              <span className="field__hint">
-                One markdown file per recipe. Back it up, grep it, edit it in any editor.
-              </span>
-            </label>
 
-            <label className="field">
-              <span className="field__label">Model</span>
-              <input
-                type="text"
-                className="field__input"
-                value={model}
-                spellCheck={false}
-                onChange={(event) => setModel(event.target.value)}
-                onBlur={() => {
-                  if (model.trim() && model !== settings.model) void onChange({ model })
-                }}
-              />
-            </label>
-          </div>
-        </details>
+              <label className="field">
+                <span className="field__label">Recipe folder</span>
+                <div className="field__row">
+                  <code className="field__path">{settings.recipesDir}</code>
+                  <button
+                    className="button"
+                    onClick={async () => {
+                      const picked = await window.api.settings.pickDir()
+                      if (picked) await onChange({})
+                    }}
+                  >
+                    Change
+                  </button>
+                </div>
+                <span className="field__hint">
+                  One markdown file per recipe. Back it up, grep it, edit it in any editor.
+                </span>
+              </label>
+
+              <label className="field">
+                <span className="field__label">Model</span>
+                <input
+                  type="text"
+                  className="field__input"
+                  value={model}
+                  spellCheck={false}
+                  onChange={(event) => setModel(event.target.value)}
+                  onBlur={() => {
+                    if (model.trim() && model !== settings.model) void onChange({ model })
+                  }}
+                />
+              </label>
+            </div>
+          </details>
+        )}
 
         <div className="field__row field__row--footer">
           <button
@@ -284,8 +294,10 @@ function SyncSection({
           </button>
         </div>
         <span className="field__hint">
-          Syncs only when you press the sync button next to Recipes. The recipe files on this Mac
-          stay the real copy; Firebase is just where your devices meet.
+          Syncs only when you press the sync button next to Recipes.{' '}
+          {WEB
+            ? 'Recipes are saved on this phone and work offline; Firebase is just where your devices meet.'
+            : 'The recipe files on this Mac stay the real copy; Firebase is just where your devices meet.'}
         </span>
       </div>
     )
@@ -327,7 +339,8 @@ function SyncSection({
         </button>
       </div>
       <span className="field__hint">
-        The account you made in the Firebase console. Keeps recipes in step with your phone.
+        The account you made in the Firebase console. Keeps recipes in step with your{' '}
+        {WEB ? 'Mac' : 'phone'}.
       </span>
     </form>
   )

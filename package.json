@@ -12,7 +12,11 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "icon": "node scripts/make-icon.mjs && iconutil -c icns build/icon.iconset -o build/icon.icns",
-    "package": "npm run icon && electron-vite build && electron-builder --mac --arm64 && node scripts/install-app.mjs"
+    "package": "npm run icon && electron-vite build && electron-builder --mac --arm64 && node scripts/install-app.mjs",
+    "web:dev": "vite --config vite.web.config.ts",
+    "web:build": "vite build --config vite.web.config.ts",
+    "web:deploy": "npm run web:build && npx --yes firebase-tools@latest deploy --only hosting,firestore:rules",
+    "web:preview": "vite preview --config vite.web.config.ts --port 5199 --strictPort"
   },
   "build": {
     "appId": "com.lrn2diy.recipebook",

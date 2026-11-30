@@ -5,3 +5,4 @@ recipes/
 .DS_Store
 build/icon.iconset/
 backups/
+dist-web/

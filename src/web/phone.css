@@ -1,0 +1,224 @@
+/*
+ * The phone layout. Only the web build loads this file, so none of it can
+ * reach the Mac app. It deals with two things:
+ *
+ *  - Touch. Nothing hovers, so controls that wait for a hover are shown
+ *    outright. Text inputs are at least 16px, or iOS zooms the page on focus.
+ *  - Narrow screens. The list and the open recipe take turns, one page each.
+ *    The page itself scrolls rather than an inner panel, which is what makes
+ *    tapping the status bar scroll to the top.
+ */
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: none) {
+  .title__edit,
+  .source__edit,
+  .description__edit,
+  .section__edit {
+    opacity: 1;
+  }
+
+  /* Faint until starred, but there to tap. */
+  .recipe-chip__star:not(.recipe-chip__star--on) {
+    color: var(--line);
+  }
+
+  .sidebar__search,
+  .sidebar__sort,
+  .filing__input,
+  .source__input,
+  .field__input,
+  .swatch-input,
+  .notes__editor {
+    font-size: 16px;
+  }
+
+  .list-editor__input {
+    font-size: max(16px, calc(15px * var(--text-scale)));
+  }
+}
+
+@media (max-width: 700px) {
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+  }
+
+  /* ---- the list page ---- */
+
+  /* The list's colour reaches the screen edges, including the overscroll. */
+  body:has(.app:not(.app--reading)),
+  .app:not(.app--reading) {
+    background: var(--sidebar);
+  }
+
+  .sidebar {
+    flex: 1;
+    gap: 12px;
+    padding: 14px 16px 32px;
+    border-right: none;
+    overflow: visible;
+  }
+
+  .app--reading .sidebar {
+    display: none;
+  }
+
+  .sidebar__title {
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--ink);
+  }
+
+  .sidebar__sync {
+    font-size: 13px;
+  }
+
+  .icon-button {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+  }
+
+  .sidebar__search,
+  .sidebar__sort {
+    padding: 10px 12px;
+    border-radius: 10px;
+  }
+
+  .recipe-chip__main {
+    padding: 11px 6px 11px 12px;
+  }
+
+  .recipe-chip__title {
+    font-size: 16.5px;
+  }
+
+  .recipe-chip__meta {
+    font-size: 13px;
+  }
+
+  .recipe-chip__star {
+    padding: 0 14px 0 10px;
+  }
+
+  .group__head {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  /* ---- the recipe page ---- */
+
+  /*
+   * On the list page the main column holds nothing but a sync result banner,
+   * so it moves above the list and shows only that.
+   */
+  .main {
+    overflow: visible;
+    padding: 4px 12px 40px;
+  }
+
+  .app:not(.app--reading) .main {
+    order: -1;
+    padding: 12px 16px 0;
+  }
+
+  .app:not(.app--reading) .empty {
+    display: none;
+  }
+
+  .banner {
+    margin: 0 0 14px;
+  }
+
+  .app:not(.app--reading) .banner {
+    margin: 0;
+  }
+
+  .back-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0 0 6px;
+    padding: 8px 4px;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font-size: 17px;
+    cursor: pointer;
+  }
+
+  .back-button span {
+    font-size: 28px;
+    line-height: 0.7;
+  }
+
+  .recipe {
+    padding: 22px 18px 26px;
+    border-radius: 12px;
+  }
+
+  .recipe__title {
+    font-size: calc(27px * var(--text-scale));
+  }
+
+  .recipe__body {
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+
+  .recipe__filing {
+    align-items: stretch;
+  }
+
+  .filing__folder {
+    flex: 1;
+  }
+
+  .filing__input {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  .source__input {
+    width: 100%;
+    max-width: 260px;
+  }
+
+  .scale__step {
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+
+  .button {
+    padding: 11px 16px;
+  }
+
+  /* Settings becomes a full-screen sheet. */
+  .modal {
+    padding: 0;
+  }
+
+  .modal__panel {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+    padding: calc(env(safe-area-inset-top) + 18px) 20px calc(env(safe-area-inset-bottom) + 24px);
+  }
+}

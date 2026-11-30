@@ -6,6 +6,12 @@
  * markdown serialization — keys off that.
  */
 
+/**
+ * Which shell the shared React app is running in. The phone has no recipe
+ * folder, importer or PDF export, so the UI hides those there.
+ */
+export type Platform = 'mac' | 'web'
+
 export type ExtractionMethod = 'json-ld' | 'microdata' | 'claude' | 'manual'
 
 /** How the sidebar orders recipes. Persisted in settings. */

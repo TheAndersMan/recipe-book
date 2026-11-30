@@ -50,10 +50,21 @@ function mix(a, b, t) {
   ]
 }
 
-/** Colour of the icon at one point in 1024-space, or null for transparent. */
-function sample(x, y) {
-  // The rounded field, inset like a standard macOS icon.
-  if (roundedRect(x, y, 512, 512, 412, 412, 190) > 0) return null
+/**
+ * Colour of the icon at one point in 1024-space, or null for transparent.
+ *
+ * `bleed` is the iPhone version: iOS masks the corners itself and wants an
+ * opaque square, so the field fills the canvas instead of sitting inset with
+ * its own rounded corners, and everything on it scales up to match.
+ */
+function sample(x, y, bleed = false) {
+  if (bleed) {
+    x = 100 + (x * 824) / 1024
+    y = 100 + (y * 824) / 1024
+  } else if (roundedRect(x, y, 512, 512, 412, 412, 190) > 0) {
+    // The rounded field, inset like a standard macOS icon.
+    return null
+  }
 
   let colour = mix(PALETTE.fieldTop, PALETTE.fieldBottom, clamp((y - 100) / 824))
 
@@ -96,7 +107,7 @@ function clamp(value) {
 
 // ---------------------------------------------------------------- raster
 
-function render(size) {
+function render(size, bleed = false) {
   const pixels = Buffer.alloc(size * size * 4)
   const scale = CANVAS / size
   const step = 1 / SUPERSAMPLE
@@ -113,7 +124,8 @@ function render(size) {
         for (let sx = 0; sx < SUPERSAMPLE; sx++) {
           const colour = sample(
             (px + (sx + 0.5) * step) * scale,
-            (py + (sy + 0.5) * step) * scale
+            (py + (sy + 0.5) * step) * scale,
+            bleed
           )
           if (!colour) continue
           r += colour[0]
@@ -216,5 +228,17 @@ for (const [size, name] of VARIANTS) {
 }
 
 writeFileSync(join(ROOT, 'build', 'icon.png'), cache.get(1024))
-console.log('\nWrote build/icon.iconset and build/icon.png')
+// The phone app's icons: home screen (180), and the manifest's two sizes.
+const WEB_ICONS = join(ROOT, 'src', 'web', 'public', 'icons')
+mkdirSync(WEB_ICONS, { recursive: true })
+for (const [size, name] of [
+  [180, 'apple-touch-icon.png'],
+  [192, 'icon-192.png'],
+  [512, 'icon-512.png']
+]) {
+  writeFileSync(join(WEB_ICONS, name), encodePng(size, render(size, true)))
+  process.stdout.write(`  web/${name}\n`)
+}
+
+console.log('\nWrote build/icon.iconset, build/icon.png and src/web/public/icons')
 console.log('Now run: iconutil -c icns build/icon.iconset -o build/icon.icns')
