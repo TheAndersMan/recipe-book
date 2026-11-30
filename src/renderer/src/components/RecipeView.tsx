@@ -122,6 +122,7 @@ interface Props {
   onDelete: (id: string) => void
   onSave: (recipe: Recipe) => void
   onNotice: (notice: Notice) => void
+  onEditingChange: (editing: boolean) => void
   onToggleFavorite: (id: string, favorite: boolean) => void
   onSetFolder: (id: string, folder: string | null) => void
   onRename: (id: string, title: string) => void
@@ -133,6 +134,7 @@ export default function RecipeView({
   onDelete,
   onSave,
   onNotice,
+  onEditingChange,
   onToggleFavorite,
   onSetFolder,
   onRename
@@ -177,6 +179,10 @@ export default function RecipeView({
     }
     setEditing(target)
   }
+
+  useEffect(() => onEditingChange(editing !== null), [editing, onEditingChange])
+  // Closing the recipe with an editor open must not leave sync blocked.
+  useEffect(() => () => onEditingChange(false), [onEditingChange])
 
   const closeEditor = (): void => {
     resetDrafts()

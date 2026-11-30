@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from 'react'
-import { SORT_LABELS, type RecipeSummary, type SortMode } from '../../../shared/types'
+import { SORT_LABELS, type RecipeSummary, type SortMode, type SyncStatus } from '../../../shared/types'
 import { groupSummaries, sortSummaries } from '../sorting'
 
 interface Props {
@@ -10,6 +10,43 @@ interface Props {
   onSort: (sort: SortMode) => void
   onToggleFavorite: (id: string, favorite: boolean) => void
   onOpenSettings: () => void
+  /** Null until loaded. The sync controls only appear once Firebase is configured. */
+  sync: SyncStatus | null
+  syncing: boolean
+  /** An editor is open; syncing now could overwrite the draft's recipe. */
+  syncBlocked: boolean
+  onSync: () => void
+}
+
+function SyncIcon(): JSX.Element {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <g stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <path d="M13.2 6.4A5.4 5.4 0 0 0 3.3 5" />
+        <path d="M2.8 9.6A5.4 5.4 0 0 0 12.7 11" />
+        <path d="M3.1 2.4v2.8h2.8" />
+        <path d="M12.9 13.6v-2.8h-2.8" />
+      </g>
+    </svg>
+  )
+}
+
+/** "Synced 2:14 PM" today, "Synced Nov 28" before that. */
+function syncLine(status: SyncStatus, syncing: boolean): string {
+  if (syncing) return 'Syncing…'
+  if (!status.email) return 'Sync is off — sign in from Settings'
+
+  const pending = status.pending
+    ? `${status.pending} change${status.pending === 1 ? '' : 's'} to sync`
+    : ''
+  if (!status.lastSync) return pending || 'Not synced yet'
+
+  const when = new Date(status.lastSync)
+  const today = when.toDateString() === new Date().toDateString()
+  const stamp = today
+    ? when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : when.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return pending ? `${pending} · last ${stamp}` : `Synced ${stamp}`
 }
 
 /** Sliders glyph — reads as settings and stays crisp, unlike the ⚙ character. */
@@ -47,7 +84,11 @@ export default function Sidebar({
   onSelect,
   onSort,
   onToggleFavorite,
-  onOpenSettings
+  onOpenSettings,
+  sync,
+  syncing,
+  syncBlocked,
+  onSync
 }: Props): JSX.Element {
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -79,15 +120,33 @@ export default function Sidebar({
     <aside className="sidebar no-print">
       <div className="sidebar__head">
         <span className="sidebar__title">Recipes</span>
-        <button
-          className="icon-button"
-          onClick={onOpenSettings}
-          title="Settings"
-          aria-label="Settings"
-        >
-          <SettingsIcon />
-        </button>
+        <div className="sidebar__actions">
+          {sync?.configured && (
+            <button
+              className={`icon-button sync-button${syncing ? ' sync-button--busy' : ''}`}
+              onClick={onSync}
+              disabled={syncing || syncBlocked}
+              title={syncBlocked ? 'Finish editing to sync' : 'Sync with your other devices'}
+              aria-label="Sync"
+            >
+              <SyncIcon />
+              {sync.email && sync.pending > 0 && !syncing && (
+                <span className="sync-button__badge">{sync.pending}</span>
+              )}
+            </button>
+          )}
+          <button
+            className="icon-button"
+            onClick={onOpenSettings}
+            title="Settings"
+            aria-label="Settings"
+          >
+            <SettingsIcon />
+          </button>
+        </div>
       </div>
+
+      {sync?.configured && <p className="sidebar__sync">{syncLine(sync, syncing)}</p>}
 
       <input
         className="sidebar__search"

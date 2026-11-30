@@ -6,7 +6,9 @@ import type {
   Recipe,
   RecipeSummary,
   Settings,
-  SortMode
+  SortMode,
+  SyncOutcome,
+  SyncStatus
 } from '../shared/types'
 
 /**
@@ -49,6 +51,13 @@ const api = {
     exportPdf: (title: string): Promise<ExportResult | null> =>
       invoke('recipes:exportPdf', { title }),
     fitPrintZoom: (): Promise<number> => invoke('recipes:fitPrintZoom')
+  },
+  sync: {
+    status: (): Promise<SyncStatus> => invoke('sync:status'),
+    signIn: (email: string, password: string): Promise<SyncStatus> =>
+      invoke('sync:signIn', { email, password }),
+    signOut: (): Promise<SyncStatus> => invoke('sync:signOut'),
+    run: (allowDeletions = false): Promise<SyncOutcome> => invoke('sync:run', { allowDeletions })
   },
   importUrl: (url: string): Promise<ImportResult> => invoke('import:url', url),
   importText: (text: string, sourceUrl?: string): Promise<ImportResult> =>

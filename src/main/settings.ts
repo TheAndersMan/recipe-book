@@ -5,9 +5,10 @@ import { app, safeStorage } from 'electron'
 import { DEFAULT_APPEARANCE, SORT_LABELS, type Appearance, type SortMode } from '../shared/types'
 
 /**
- * The API key is encrypted with Electron's safeStorage, which on macOS is
- * backed by the login Keychain — it never sits on disk in plaintext, and the
- * renderer is never told what it is (only whether one exists).
+ * The API key and the sync refresh token are encrypted with Electron's
+ * safeStorage, which on macOS is backed by the login Keychain — neither sits on
+ * disk in plaintext, and the renderer is never told what they are (only whether
+ * one exists).
  */
 
 interface StoredSettings {
@@ -17,6 +18,21 @@ interface StoredSettings {
   model?: string
   sort?: SortMode
   appearance?: Partial<Appearance>
+  sync?: StoredSyncAccount
+}
+
+/** The Firebase sign-in. Only the refresh token is secret; the password is never kept. */
+interface StoredSyncAccount {
+  email: string
+  uid: string
+  refreshTokenEncrypted?: string
+  refreshTokenPlain?: string
+}
+
+export interface SyncAccount {
+  email: string
+  uid: string
+  refreshToken: string
 }
 
 const DEFAULT_MODEL = 'claude-opus-5'
@@ -52,14 +68,7 @@ export class SettingsStore {
   }
 
   get apiKey(): string | undefined {
-    if (this.cache.apiKeyEncrypted && safeStorage.isEncryptionAvailable()) {
-      try {
-        return safeStorage.decryptString(Buffer.from(this.cache.apiKeyEncrypted, 'base64'))
-      } catch {
-        return undefined
-      }
-    }
-    return this.cache.apiKeyPlain
+    return reveal(this.cache.apiKeyEncrypted, this.cache.apiKeyPlain)
   }
 
   async setApiKey(key: string | null): Promise<void> {
@@ -68,11 +77,31 @@ export class SettingsStore {
 
     const trimmed = key?.trim()
     if (trimmed) {
-      if (safeStorage.isEncryptionAvailable()) {
-        this.cache.apiKeyEncrypted = safeStorage.encryptString(trimmed).toString('base64')
-      } else {
-        this.cache.apiKeyPlain = trimmed
+      const sealed = seal(trimmed)
+      this.cache.apiKeyEncrypted = sealed.encrypted
+      this.cache.apiKeyPlain = sealed.plain
+    }
+    await this.persist()
+  }
+
+  get syncAccount(): SyncAccount | undefined {
+    const stored = this.cache.sync
+    if (!stored) return undefined
+    const refreshToken = reveal(stored.refreshTokenEncrypted, stored.refreshTokenPlain)
+    return refreshToken ? { email: stored.email, uid: stored.uid, refreshToken } : undefined
+  }
+
+  async setSyncAccount(account: SyncAccount | null): Promise<void> {
+    if (account) {
+      const sealed = seal(account.refreshToken)
+      this.cache.sync = {
+        email: account.email,
+        uid: account.uid,
+        refreshTokenEncrypted: sealed.encrypted,
+        refreshTokenPlain: sealed.plain
       }
+    } else {
+      delete this.cache.sync
     }
     await this.persist()
   }
@@ -107,4 +136,22 @@ export class SettingsStore {
     this.cache.appearance = { ...this.appearance, ...patch }
     await this.persist()
   }
+}
+
+function seal(secret: string): { encrypted?: string; plain?: string } {
+  if (safeStorage.isEncryptionAvailable()) {
+    return { encrypted: safeStorage.encryptString(secret).toString('base64') }
+  }
+  return { plain: secret }
+}
+
+function reveal(encrypted: string | undefined, plain: string | undefined): string | undefined {
+  if (encrypted && safeStorage.isEncryptionAvailable()) {
+    try {
+      return safeStorage.decryptString(Buffer.from(encrypted, 'base64'))
+    } catch {
+      return undefined
+    }
+  }
+  return plain
 }

@@ -37,10 +37,16 @@ export interface Recipe {
   tags: string[]
   savedAt: string
   extractedBy: ExtractionMethod
+  /**
+   * Stable across renames, unlike `id` (the filename). Identifies the recipe
+   * to sync; assigned on first save.
+   */
+  syncId?: string
 }
 
 export interface RecipeSummary {
   id: string
+  syncId?: string
   title: string
   folder?: string
   favorite: boolean
@@ -76,6 +82,29 @@ export interface Settings {
   sort: SortMode
   appearance: Appearance
 }
+
+export interface SyncStatus {
+  /** False until the Firebase project is filled into firebase-config.ts. */
+  configured: boolean
+  /** Set while signed in. */
+  email?: string
+  lastSync?: string
+  /** Recipes added, edited or deleted here since the last sync. */
+  pending: number
+}
+
+export type SyncOutcome =
+  | {
+      kind: 'done'
+      status: SyncStatus
+      sent: number
+      received: number
+      deletedHere: number
+      deletedThere: number
+      copies: string[]
+    }
+  /** Stopped before deleting a suspicious number of recipes; rerun to confirm. */
+  | { kind: 'confirm'; status: SyncStatus; here: number; there: number }
 
 export interface ExportResult {
   path: string

@@ -1,9 +1,17 @@
 import { useState, type JSX } from 'react'
-import type { Appearance, RecipeFont, Settings, ThemeName } from '../../../shared/types'
+import type {
+  Appearance,
+  RecipeFont,
+  Settings,
+  SyncStatus,
+  ThemeName
+} from '../../../shared/types'
 import { ACCENT_SWATCHES, normalizeHex, THEMES } from '../theme'
 
 interface Props {
   settings: Settings
+  sync: SyncStatus | null
+  onSyncStatus: (status: SyncStatus) => void
   onClose: () => void
   onChange: (patch: {
     apiKey?: string | null
@@ -25,7 +33,13 @@ const FONTS: { label: string; value: RecipeFont }[] = [
   { label: 'Sans', value: 'sans' }
 ]
 
-export default function SettingsPanel({ settings, onClose, onChange }: Props): JSX.Element {
+export default function SettingsPanel({
+  settings,
+  sync,
+  onSyncStatus,
+  onClose,
+  onChange
+}: Props): JSX.Element {
   const [key, setKey] = useState('')
   const [model, setModel] = useState(settings.model)
   const [saving, setSaving] = useState(false)
@@ -127,6 +141,8 @@ export default function SettingsPanel({ settings, onClose, onChange }: Props): J
           </div>
         </label>
 
+        {sync?.configured && <SyncSection status={sync} onStatus={onSyncStatus} />}
+
         {/* Set once and forgotten, so it starts collapsed — unless there's no
             key yet, which is the one time it's the reason you opened this. */}
         <details className="advanced" open={!settings.hasApiKey}>
@@ -221,5 +237,98 @@ export default function SettingsPanel({ settings, onClose, onChange }: Props): J
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * Sign-in for sync. The password goes to Firebase once and is never stored —
+ * what's kept is a refresh token, encrypted in the Keychain like the API key.
+ */
+function SyncSection({
+  status,
+  onStatus
+}: {
+  status: SyncStatus
+  onStatus: (status: SyncStatus) => void
+}): JSX.Element {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const attempt = async (action: () => Promise<SyncStatus>): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      onStatus(await action())
+      setPassword('')
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (status.email) {
+    return (
+      <div className="field">
+        <span className="field__label">Sync</span>
+        <div className="field__row">
+          <span className="field__value">Signed in as {status.email}</span>
+          <button
+            className="button"
+            disabled={busy}
+            onClick={() => void attempt(() => window.api.sync.signOut())}
+          >
+            Sign out
+          </button>
+        </div>
+        <span className="field__hint">
+          Syncs only when you press the sync button next to Recipes. The recipe files on this Mac
+          stay the real copy; Firebase is just where your devices meet.
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <form
+      className="field"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void attempt(() => window.api.sync.signIn(email, password))
+      }}
+    >
+      <span className="field__label">Sync</span>
+      <input
+        type="email"
+        className="field__input"
+        placeholder="Email"
+        autoComplete="username"
+        value={email}
+        onChange={(event) => setEmail(event.target.value)}
+      />
+      <input
+        type="password"
+        className="field__input"
+        placeholder="Password"
+        autoComplete="current-password"
+        value={password}
+        onChange={(event) => setPassword(event.target.value)}
+      />
+      {error && <span className="field__error">{error}</span>}
+      <div className="field__row">
+        <button
+          type="submit"
+          className="button button--primary"
+          disabled={busy || !email.trim() || !password}
+        >
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+      </div>
+      <span className="field__hint">
+        The account you made in the Firebase console. Keeps recipes in step with your phone.
+      </span>
+    </form>
   )
 }

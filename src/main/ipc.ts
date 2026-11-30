@@ -8,12 +8,15 @@ import type {
   Recipe,
   RecipeSummary,
   Settings,
-  SortMode
+  SortMode,
+  SyncOutcome,
+  SyncStatus
 } from '../shared/types'
 import { renderFitted } from './pdf'
 import { extractFromText, extractFromUrl } from './recipe/extract'
 import { RecipeStore } from './recipe/store'
 import { SettingsStore } from './settings'
+import type { SyncService } from './sync'
 
 /**
  * The window's surface colour, kept in step with the active theme by the
@@ -21,7 +24,7 @@ import { SettingsStore } from './settings'
  */
 let windowBackground = '#ffffff'
 
-export function registerIpc(settings: SettingsStore, store: RecipeStore): void {
+export function registerIpc(settings: SettingsStore, store: RecipeStore, sync: SyncService): void {
   const handle = <T>(channel: string, fn: (...args: never[]) => Promise<T>): void => {
     ipcMain.handle(channel, async (_event, ...args) => {
       try {
@@ -162,6 +165,15 @@ export function registerIpc(settings: SettingsStore, store: RecipeStore): void {
       })
       return { recipe: await store.create(recipe), method, note }
     }
+  )
+
+  handle<SyncStatus>('sync:status', async () => sync.status())
+  handle<SyncStatus>('sync:signIn', async (payload: { email: string; password: string }) =>
+    sync.signIn(payload.email, payload.password)
+  )
+  handle<SyncStatus>('sync:signOut', async () => sync.signOut())
+  handle<SyncOutcome>('sync:run', async (payload: { allowDeletions?: boolean }) =>
+    sync.run(payload?.allowDeletions ?? false)
   )
 
   handle<void>('shell:open', async (url: string) => {

@@ -3,6 +3,7 @@ import { app, BrowserWindow, shell } from 'electron'
 import { registerIpc } from './ipc'
 import { RecipeStore } from './recipe/store'
 import { SettingsStore } from './settings'
+import { SyncService } from './sync'
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -43,7 +44,7 @@ void app.whenReady().then(async () => {
   await settings.load()
 
   const store = new RecipeStore(settings.recipesDir)
-  registerIpc(settings, store)
+  registerIpc(settings, store, new SyncService(settings, store))
 
   createWindow()
 

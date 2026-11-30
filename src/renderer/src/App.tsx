@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState, type JSX } from 'react'
-import type { ImportResult, Recipe, RecipeSummary, Settings } from '../../shared/types'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import type {
+  ImportResult,
+  Recipe,
+  RecipeSummary,
+  Settings,
+  SyncOutcome,
+  SyncStatus
+} from '../../shared/types'
 import ImportBar from './components/ImportBar'
 import RecipeView from './components/RecipeView'
 import SettingsPanel from './components/SettingsPanel'
@@ -20,14 +27,22 @@ export default function App(): JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [banner, setBanner] = useState<Notice | null>(null)
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  /** True while an inline editor is open — sync waits, so it can't overwrite a draft. */
+  const [editing, setEditing] = useState(false)
 
+  // Also re-reads the sync status, so the unsynced count follows every save.
   const refresh = useCallback(async () => {
-    const [list, names] = await Promise.all([
+    const [list, names, status] = await Promise.all([
       window.api.recipes.list(),
-      window.api.recipes.folders()
+      window.api.recipes.folders(),
+      window.api.sync.status()
     ])
     setSummaries(list)
     setFolders(names)
+    setSyncStatus(status)
+    return list
   }, [])
 
   /** Both filing actions write the file, then re-read what's on disk. */
@@ -51,6 +66,9 @@ export default function App(): JSX.Element {
     })()
   }, [refresh])
 
+  const selectedRef = useRef<Recipe | null>(null)
+  selectedRef.current = selected
+
   const select = useCallback(async (id: string) => {
     setBanner(null)
     setSelected(await window.api.recipes.get(id))
@@ -70,6 +88,41 @@ export default function App(): JSX.Element {
       await window.api.recipes.remove(id)
       setSelected((current) => (current?.id === id ? null : current))
       await refresh()
+    },
+    [refresh]
+  )
+
+  const sync = useCallback(
+    async (allowDeletions = false): Promise<void> => {
+      setSyncing(true)
+      try {
+        const outcome = await window.api.sync.run(allowDeletions)
+        if (outcome.kind === 'confirm') {
+          setSyncStatus(outcome.status)
+          if (window.confirm(deletionWarning(outcome.here, outcome.there))) {
+            await sync(true)
+          }
+          return
+        }
+
+        // A synced rename moves the file, so find the open recipe again by its
+        // sync id; if it was deleted elsewhere, close it.
+        const list = await refresh()
+        const current = selectedRef.current
+        if (current) {
+          const match = list.find(
+            (summary) =>
+              (current.syncId && summary.syncId === current.syncId) || summary.id === current.id
+          )
+          setSelected(match ? await window.api.recipes.get(match.id) : null)
+        }
+        setBanner({ tone: 'note', text: describeSync(outcome) })
+      } catch (error) {
+        setBanner({ tone: 'error', text: error instanceof Error ? error.message : String(error) })
+        await refresh()
+      } finally {
+        setSyncing(false)
+      }
     },
     [refresh]
   )
@@ -99,6 +152,13 @@ export default function App(): JSX.Element {
           void applyFiling(id, () => window.api.recipes.setFavorite(id, favorite))
         }
         onOpenSettings={() => setShowSettings(true)}
+        sync={syncStatus}
+        syncing={syncing}
+        syncBlocked={editing}
+        onSync={() => {
+          if (syncStatus?.email) void sync()
+          else setShowSettings(true)
+        }}
       />
 
       <main className="main">
@@ -133,6 +193,7 @@ export default function App(): JSX.Element {
             onDelete={onDelete}
             onSave={onSave}
             onNotice={(notice) => setBanner(notice)}
+            onEditingChange={setEditing}
             onToggleFavorite={(id, favorite) =>
               void applyFiling(id, () => window.api.recipes.setFavorite(id, favorite))
             }
@@ -155,6 +216,8 @@ export default function App(): JSX.Element {
       {showSettings && settings && (
         <SettingsPanel
           settings={settings}
+          sync={syncStatus}
+          onSyncStatus={setSyncStatus}
           onClose={() => setShowSettings(false)}
           onChange={async (patch) => {
             const next = await window.api.settings.set(patch)
@@ -166,6 +229,32 @@ export default function App(): JSX.Element {
       )}
     </div>
   )
+}
+
+function deletionWarning(here: number, there: number): string {
+  const parts = [
+    here ? `move ${here} recipe${here === 1 ? '' : 's'} on this Mac to the Trash` : '',
+    there ? `delete ${there} recipe${there === 1 ? '' : 's'} from your other devices` : ''
+  ].filter(Boolean)
+  return `This sync would ${parts.join(' and ')}. That's more than usual — sync anyway?`
+}
+
+function describeSync(outcome: Extract<SyncOutcome, { kind: 'done' }>): string {
+  const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+  const parts = [
+    outcome.sent ? `sent ${plural(outcome.sent, 'change')}` : '',
+    outcome.received ? `received ${plural(outcome.received, 'change')}` : '',
+    outcome.deletedHere ? `moved ${plural(outcome.deletedHere, 'deleted recipe')} to the Trash` : '',
+    outcome.deletedThere ? `removed ${plural(outcome.deletedThere, 'recipe')} from other devices` : ''
+  ].filter(Boolean)
+
+  let text = parts.length
+    ? `Synced: ${parts.join(', ')}.`
+    : 'Already in sync — nothing changed on either side.'
+  for (const copy of outcome.copies) {
+    text += ` A recipe was edited on both devices, so the other version was kept as “${copy}”.`
+  }
+  return text
 }
 
 function EmptyState({ count }: { count: number }): JSX.Element {

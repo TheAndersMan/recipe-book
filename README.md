@@ -153,6 +153,54 @@ Stored encrypted via Electron's `safeStorage`, which on macOS is backed by the
 login Keychain. It never lands in a recipe file and is never sent to the
 renderer — the UI only learns whether one exists.
 
+## Sync
+
+Recipes sync with a phone through Firebase — **only when you press the sync
+button** next to *Recipes*. Between syncs each device works entirely from its
+own copy, so nothing depends on a connection. On the Mac that copy is still the
+markdown folder, and it stays the real thing: Firebase is just where devices
+meet.
+
+### Setup
+
+1. Fill in `src/shared/firebase-config.ts` with the project's web config.
+2. Paste `firestore.rules` into Firestore → Rules, with your account's UID in
+   place of the placeholder. Rules admit that one account and nobody else.
+3. Sign in under Settings → Sync with the email/password user you created in
+   the Firebase console. The password is sent once and never stored; the
+   refresh token is kept in the Keychain, like the API key.
+
+### How a sync decides
+
+Each recipe is one Firestore document at `users/{uid}/recipes/{syncId}`
+holding the whole markdown file as a string. The `sync_id` line in each file's
+frontmatter is what pairs the two — not the filename, which changes when a
+recipe is retitled. Files without one (older recipes, or ones written by hand)
+are given one on their first sync; that single added line is the only change
+made to them.
+
+For each recipe, `src/shared/sync.ts` compares three versions: this device's,
+Firebase's, and the one both had at the last sync (kept in `sync-state.json` in
+the app's data folder). Comparing against that shared base is what separates
+"changed here" from "changed there" without trusting any device's clock.
+
+- Only one side changed → that side's version goes to the other.
+- Both changed → this device keeps its version, and the other is saved beside
+  it as "Title (from iPhone)". Sync never silently drops an edit.
+- Edited on one side, deleted on the other → the edit wins.
+- Deleted elsewhere → the file goes to the **Trash**, not erased.
+- A sync that would delete more than a quarter of the recipes (and more than
+  three) stops and asks first. That's almost always a changed or emptied
+  folder, not intent.
+
+Hand edits to the markdown files are picked up like any other change, since
+the comparison is on file contents. Writes carry Firestore preconditions, so if
+another device syncs at the same moment, one of them is told to sync again
+rather than overwriting the other.
+
+The sync engine and the Firebase client use plain `fetch` and no Node or
+Electron APIs, so the phone app will run the same code against its own storage.
+
 ## Scaling
 
 A row of steps under the recipe meta (half, 1x, 1.5x, double, triple) rescales
@@ -296,10 +344,14 @@ src/
       store.ts     markdown read/write
       html.ts      text extraction, duration formatting
     settings.ts    Keychain-backed config
+    sync.ts        the recipe folder as sync sees it; sign-in
     ipc.ts         the renderer's entire surface area
   preload/         contextBridge; unwraps {ok,value|error} into promises
   renderer/        React UI
-  shared/types.ts  types both sides use
+  shared/
+    types.ts       types both sides use
+    sync.ts        the sync rules, shared with the phone
+    firebase.ts    Firebase auth + Firestore over REST
 ```
 
 No HTTP server: Electron's main process is Node, so it fetches recipe pages

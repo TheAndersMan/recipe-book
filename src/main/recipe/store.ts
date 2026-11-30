@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import yaml from 'js-yaml'
+import { newSyncId } from '../../shared/sync'
 import { headingText, isHeading, type Recipe, type RecipeSummary } from '../../shared/types'
 import { normalizeYield } from './html'
 
@@ -24,6 +25,7 @@ interface Frontmatter {
   tags?: string[]
   saved_at?: string
   extracted_by?: string
+  sync_id?: string
 }
 
 export class RecipeStore {
@@ -41,7 +43,8 @@ export class RecipeStore {
     await fs.mkdir(this.dir, { recursive: true })
   }
 
-  private pathFor(id: string): string {
+  /** Absolute path of a recipe's file. */
+  pathFor(id: string): string {
     if (!/^[a-z0-9-]+$/.test(id)) throw new Error(`Invalid recipe id: ${id}`)
     return join(this.dir, `${id}.md`)
   }
@@ -57,6 +60,7 @@ export class RecipeStore {
         const recipe = await this.read(entry.replace(/\.md$/, ''))
         summaries.push({
           id: recipe.id,
+          syncId: recipe.syncId,
           title: recipe.title,
           folder: recipe.folder,
           favorite: recipe.favorite,
@@ -82,16 +86,45 @@ export class RecipeStore {
   async create(recipe: Omit<Recipe, 'id'>): Promise<Recipe> {
     await this.ensureDir()
     const id = await this.uniqueId(slugify(recipe.title))
-    const full: Recipe = { ...recipe, id }
+    const full: Recipe = { ...recipe, id, syncId: recipe.syncId ?? newSyncId() }
     await fs.writeFile(this.pathFor(id), toMarkdown(full), 'utf8')
     return full
   }
 
-  /** Overwrites in place, keeping the existing id. */
+  /**
+   * Overwrites in place, keeping the existing id. The sync id is carried over
+   * from the file when the caller's copy predates it, so an edit never cuts a
+   * recipe loose from its synced counterpart.
+   */
   async update(recipe: Recipe): Promise<Recipe> {
     await this.ensureDir()
-    await fs.writeFile(this.pathFor(recipe.id), toMarkdown(recipe), 'utf8')
-    return recipe
+    const syncId =
+      recipe.syncId ?? readSyncId(await this.readRaw(recipe.id).catch(() => '')) ?? newSyncId()
+    const full: Recipe = { ...recipe, syncId }
+    await fs.writeFile(this.pathFor(recipe.id), toMarkdown(full), 'utf8')
+    return full
+  }
+
+  /** Every recipe file's id and untouched text — what sync works from. */
+  async listRaw(): Promise<{ id: string; raw: string }[]> {
+    await this.ensureDir()
+    const files: { id: string; raw: string }[] = []
+    for (const entry of (await fs.readdir(this.dir)).sort()) {
+      if (!entry.endsWith('.md')) continue
+      const id = entry.replace(/\.md$/, '')
+      if (!/^[a-z0-9-]+$/.test(id)) continue
+      files.push({ id, raw: await this.readRaw(id) })
+    }
+    return files
+  }
+
+  readRaw(id: string): Promise<string> {
+    return fs.readFile(this.pathFor(id), 'utf8')
+  }
+
+  async writeRaw(id: string, raw: string): Promise<void> {
+    await this.ensureDir()
+    await fs.writeFile(this.pathFor(id), raw, 'utf8')
   }
 
   async remove(id: string): Promise<void> {
@@ -142,7 +175,7 @@ export class RecipeStore {
     return [...names].sort((a, b) => a.localeCompare(b))
   }
 
-  private async uniqueId(base: string): Promise<string> {
+  async uniqueId(base: string): Promise<string> {
     let candidate = base
     let n = 2
     while (await exists(join(this.dir, `${candidate}.md`))) {
@@ -188,7 +221,8 @@ export function toMarkdown(recipe: Recipe): string {
     total_time: recipe.totalTime,
     tags: recipe.tags.length ? recipe.tags : undefined,
     saved_at: recipe.savedAt,
-    extracted_by: recipe.extractedBy
+    extracted_by: recipe.extractedBy,
+    sync_id: recipe.syncId
   }
 
   for (const key of Object.keys(frontmatter) as (keyof Frontmatter)[]) {
@@ -260,8 +294,39 @@ export function parseMarkdown(raw: string, id: string): Recipe {
     notes: sections.Notes || undefined,
     tags: Array.isArray(frontmatter.tags) ? frontmatter.tags.map(String) : [],
     savedAt: frontmatter.saved_at ?? new Date(0).toISOString(),
-    extractedBy: (frontmatter.extracted_by as Recipe['extractedBy']) ?? 'manual'
+    extractedBy: (frontmatter.extracted_by as Recipe['extractedBy']) ?? 'manual',
+    syncId: frontmatter.sync_id ? String(frontmatter.sync_id) : undefined
   }
+}
+
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/
+const SYNC_ID_LINE = /^sync_id:\s*["']?([a-z0-9]+)["']?\s*$/m
+
+/**
+ * Read with a regex rather than a YAML parse, on purpose: a hand edit that
+ * breaks some other frontmatter line must not make a recipe look deleted to
+ * sync, which is what losing its id would do.
+ */
+export function readSyncId(raw: string): string | undefined {
+  const frontmatter = FRONTMATTER.exec(raw)
+  return frontmatter ? SYNC_ID_LINE.exec(frontmatter[1])?.[1] : undefined
+}
+
+/**
+ * Sets the sync id by editing that one line, leaving the rest of the file
+ * byte-for-byte as it was — giving existing recipes an id shouldn't reformat
+ * files that may have been edited by hand.
+ */
+export function withSyncId(raw: string, syncId: string): string {
+  const frontmatter = FRONTMATTER.exec(raw)
+  if (!frontmatter) return `---\nsync_id: ${syncId}\n---\n\n${raw}`
+
+  const head = frontmatter[1]
+  const nextHead = SYNC_ID_LINE.test(head)
+    ? head.replace(SYNC_ID_LINE, `sync_id: ${syncId}`)
+    : `${head}\nsync_id: ${syncId}`
+  const newline = frontmatter[0].includes('\r\n') ? '\r\n' : '\n'
+  return `---${newline}${nextHead}${newline}---${newline}${raw.slice(frontmatter[0].length)}`
 }
 
 /** Splits the body on `## ` headings; text before the first one is the intro. */
